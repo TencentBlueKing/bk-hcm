@@ -27,9 +27,9 @@ import (
 
 	"hcm/cmd/hc-service/logics/iac-plugin/check"
 	httpplugin "hcm/cmd/hc-service/logics/iac-plugin/http-plugin"
+	pluginschema "hcm/cmd/hc-service/logics/iac-plugin/schema"
 	"hcm/cmd/hc-service/logics/iac-plugin/tf-plugin/discovery"
 	"hcm/cmd/hc-service/logics/iac-plugin/tf-plugin/register"
-	pluginschema "hcm/cmd/hc-service/logics/plugin/schema"
 	"hcm/pkg/api/core"
 	"hcm/pkg/cc"
 	"hcm/pkg/lock"
