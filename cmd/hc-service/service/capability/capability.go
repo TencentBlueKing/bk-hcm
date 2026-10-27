@@ -23,6 +23,7 @@ package capability
 import (
 	cloudclient "hcm/cmd/hc-service/logics/cloud-adaptor"
 	httpplugin "hcm/cmd/hc-service/logics/iac-plugin/http-plugin"
+	"hcm/cmd/hc-service/logics/iac-plugin/router"
 	ressync "hcm/cmd/hc-service/logics/res-sync"
 	"hcm/pkg/client"
 
@@ -37,4 +38,6 @@ type Capability struct {
 	ResSyncCli   ressync.Interface
 	// HTTPPlugin http 插件的注册、升级与修改。
 	HTTPPlugin *httpplugin.Service
+	// PluginRouter IaC 插件北向协议路由器。
+	PluginRouter *router.Service
 }

@@ -29,6 +29,7 @@ import (
 	"time"
 
 	cloudadaptor "hcm/cmd/hc-service/logics/cloud-adaptor"
+	"hcm/cmd/hc-service/logics/iac-plugin/router"
 	ressync "hcm/cmd/hc-service/logics/res-sync"
 	"hcm/cmd/hc-service/service/account"
 	argstpl "hcm/cmd/hc-service/service/argument-template"
@@ -78,8 +79,9 @@ type Service struct {
 	clientSet    *client.ClientSet
 	cloudAdaptor *cloudadaptor.CloudAdaptorClient
 	// sd 用于巡检的 master 判定。
-	sd        serviced.ServiceDiscover
-	iacPlugin *iacPluginManager
+	sd           serviced.ServiceDiscover
+	iacPlugin    *iacPluginManager
+	pluginRouter *router.Service
 }
 
 // NewService create a service instance.
@@ -184,6 +186,7 @@ func (s *Service) apiSet() *restful.Container {
 		CloudAdaptor: s.cloudAdaptor,
 		ResSyncCli:   ressync.NewClient(s.cloudAdaptor, s.clientSet.DataService()),
 		HTTPPlugin:   s.iacPlugin.httpPlugin,
+		PluginRouter: s.pluginRouter,
 	}
 
 	account.InitAccountService(c)

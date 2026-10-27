@@ -17,13 +17,14 @@
  * to the current version of the project delivered to anyone in the future.
  */
 
-// Package iacplugin hc-service 的 http 插件内部路由，供 cloud-server 鉴权后转发。
+// Package iacplugin hc-service 的 http 插件与北向协议内部路由。
 package iacplugin
 
 import (
 	"net/http"
 
 	httpplugin "hcm/cmd/hc-service/logics/iac-plugin/http-plugin"
+	"hcm/cmd/hc-service/logics/iac-plugin/router"
 	"hcm/cmd/hc-service/service/capability"
 	proto "hcm/pkg/api/hc-service/iac-plugin"
 	"hcm/pkg/criteria/errf"
@@ -33,7 +34,7 @@ import (
 
 // InitService initialize the iac plugin service.
 func InitService(c *capability.Capability) {
-	s := &svc{httpPlugin: c.HTTPPlugin}
+	s := &svc{httpPlugin: c.HTTPPlugin, router: c.PluginRouter}
 
 	h := rest.NewHandler()
 
@@ -42,11 +43,14 @@ func InitService(c *capability.Capability) {
 	h.Add("UpdateHTTPIaCPlugin", http.MethodPost, "/iac_plugins/http/update", s.UpdateHTTPIaCPlugin)
 	initPluginInstanceService(c, h)
 
+	s.initNorthboundRoutes(h)
+
 	h.Load(c.WebService)
 }
 
 type svc struct {
 	httpPlugin *httpplugin.Service
+	router     *router.Service
 }
 
 // RegisterHTTPIaCPlugin 注册 http 插件。

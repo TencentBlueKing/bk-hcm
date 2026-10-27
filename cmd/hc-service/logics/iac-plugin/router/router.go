@@ -1,0 +1,422 @@
+/*
+ * TencentBlueKing is pleased to support the open source community by making
+ * 蓝鲸智云 - 混合云管理平台 (BlueKing - Hybrid Cloud Management System) available.
+ * Copyright (C) 2022 THL A29 Limited,
+ * a Tencent company. All rights reserved.
+ * Licensed under the MIT License (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at http://opensource.org/licenses/MIT
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+ * either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ *
+ * We undertake not to change the open source license (MIT license) applicable
+ *
+ * to the current version of the project delivered to anyone in the future.
+ */
+
+// Package router provides the northbound plugin router.
+package router
+
+import (
+	httpplugin "hcm/cmd/hc-service/logics/iac-plugin/http-plugin"
+	plugininst "hcm/cmd/hc-service/logics/iac-plugin/instance"
+	pluginschema "hcm/cmd/hc-service/logics/iac-plugin/schema"
+	coreplugin "hcm/pkg/api/core/plugin"
+	proto "hcm/pkg/api/hc-service/iac-plugin"
+	dataservice "hcm/pkg/client/data-service"
+	"hcm/pkg/criteria/enumor"
+	"hcm/pkg/criteria/errf"
+	"hcm/pkg/dal/dao/tools"
+	"hcm/pkg/iacplugin"
+	"hcm/pkg/kit"
+	"hcm/pkg/logs"
+)
+
+// Service implements the northbound plugin router for hc-service.
+type Service struct {
+	dataCli     *dataservice.Client
+	schemaMgr   *pluginschema.SchemaManager
+	instanceMgr *plugininst.PluginInstanceManager
+	httpPlugin  *httpplugin.Service
+}
+
+// New creates a northbound Router Service instance.
+func New(dataCli *dataservice.Client, schemaMgr *pluginschema.SchemaManager,
+	httpPlugin *httpplugin.Service) (*Service, error) {
+
+	instanceMgr, err := plugininst.NewPluginInstanceManager(dataCli, schemaMgr)
+	if err != nil {
+		return nil, err
+	}
+	return &Service{
+		dataCli:     dataCli,
+		schemaMgr:   schemaMgr,
+		instanceMgr: instanceMgr,
+		httpPlugin:  httpPlugin,
+	}, nil
+}
+
+// Resolve validates plugin enabled state, active schema type_name and capabilities, and instance ownership
+// to construct a RouteContext.
+func (s *Service) Resolve(kt *kit.Kit, pluginName, instanceID, typeName string,
+	op enumor.IaCPluginOperationType) (*RouteContext, error) {
+
+	latestPlugin, err := s.getEnabledLatestPlugin(kt, pluginName)
+	if err != nil {
+		return nil, err
+	}
+
+	schema, err := s.schemaMgr.GetSchema(kt, coreplugin.PluginInfo{
+		Name:    pluginName,
+		Version: latestPlugin.PluginVersion,
+	})
+	if err != nil {
+		logs.Errorf("get active schema for plugin %s@%s failed, err: %v, rid: %s",
+			pluginName, latestPlugin.PluginVersion, err, kt.Rid)
+		return nil, err
+	}
+
+	err = validateSchemaTypeAndCapability(schema, pluginName, latestPlugin.PluginVersion, typeName, op)
+	if err != nil {
+		logs.Errorf("validate schema type or capability failed, plugin: %s@%s, type_name: %s, op: %s, err: %v, rid: %s",
+			pluginName, latestPlugin.PluginVersion, typeName, op, err, kt.Rid)
+		return nil, err
+	}
+
+	props, err := s.getInstanceProperties(kt, pluginName, instanceID)
+	if err != nil {
+		return nil, err
+	}
+
+	return &RouteContext{
+		Plugin:     latestPlugin,
+		Schema:     schema,
+		Properties: props,
+	}, nil
+}
+
+func (s *Service) getLatestPlugin(kt *kit.Kit, pluginName string) (*coreplugin.IaCPlugin, error) {
+	records, err := s.dataCli.Global.IaCPlugin.ListAll(kt, tools.EqualExpression("plugin_name", pluginName), nil)
+	if err != nil {
+		logs.Errorf("list iac plugin %s failed, err: %v, rid: %s", pluginName, err, kt.Rid)
+		return nil, err
+	}
+
+	latest, err := iacplugin.Latest(records)
+	if err != nil {
+		logs.Errorf("select latest iac plugin %s failed, err: %v, rid: %s", pluginName, err, kt.Rid)
+		return nil, errf.NewFromErr(errf.Aborted, err)
+	}
+	if latest == nil {
+		return nil, errf.Newf(errf.RecordNotFound, "iac plugin %s not found", pluginName)
+	}
+	return latest, nil
+}
+
+func (s *Service) getEnabledLatestPlugin(kt *kit.Kit, pluginName string) (*coreplugin.IaCPlugin, error) {
+	latest, err := s.getLatestPlugin(kt, pluginName)
+	if err != nil {
+		return nil, err
+	}
+	if latest.State != enumor.IaCPluginStateEnabled {
+		return nil, errf.Newf(errf.Aborted, "iac plugin %s@%s is not enabled, current state: %s",
+			pluginName, latest.PluginVersion, latest.State)
+	}
+	return latest, nil
+}
+
+func validateSchemaTypeAndCapability(schema *coreplugin.PluginSchema, pluginName, version, typeName string,
+	op enumor.IaCPluginOperationType) error {
+
+	if schema == nil {
+		return errf.Newf(errf.RecordNotFound, "plugin schema for %s@%s is nil", pluginName, version)
+	}
+
+	if err := checkTypeInSchema(schema, pluginName, version, typeName, op); err != nil {
+		return err
+	}
+
+	if !checkCapability(schema.Capabilities, op) {
+		return errf.Newf(errf.Aborted, "plugin %s@%s does not support capability for operation %s",
+			pluginName, version, op)
+	}
+	return nil
+}
+
+func checkTypeInSchema(schema *coreplugin.PluginSchema, pluginName, version, typeName string,
+	op enumor.IaCPluginOperationType) error {
+
+	inRes := schema.ResourceSchemas != nil && schema.ResourceSchemas[typeName] != nil
+	inDS := schema.DataSourceSchemas != nil && schema.DataSourceSchemas[typeName] != nil
+
+	switch op {
+	case enumor.IaCPluginOperationReadData:
+		if !inDS {
+			return errf.Newf(errf.InvalidParameter, "data source type_name %s not found in plugin %s@%s schema",
+				typeName, pluginName, version)
+		}
+	case enumor.IaCPluginOperationValidate:
+		if !inRes && !inDS {
+			return errf.Newf(errf.InvalidParameter, "type_name %s not found in plugin %s@%s schema",
+				typeName, pluginName, version)
+		}
+	default:
+		if !inRes {
+			return errf.Newf(errf.InvalidParameter, "resource type_name %s not found in plugin %s@%s schema",
+				typeName, pluginName, version)
+		}
+	}
+	return nil
+}
+
+func checkCapability(cap coreplugin.Capabilities, op enumor.IaCPluginOperationType) bool {
+	switch op {
+	case enumor.IaCPluginOperationExecute:
+		return cap.Apply
+	case enumor.IaCPluginOperationGetResult:
+		return cap.AsyncApply
+	case enumor.IaCPluginOperationStop:
+		return cap.Stop && cap.AsyncApply
+	case enumor.IaCPluginOperationPlan:
+		return cap.Plan
+	case enumor.IaCPluginOperationValidate:
+		return cap.Validate
+	case enumor.IaCPluginOperationImport:
+		return cap.Import
+	case enumor.IaCPluginOperationRefresh:
+		return cap.Refresh
+	case enumor.IaCPluginOperationReadData:
+		return cap.ReadData
+	case enumor.IaCPluginOperationList:
+		return cap.List
+	default:
+		return false
+	}
+}
+
+func (s *Service) getInstanceProperties(kt *kit.Kit, pluginName, instanceID string) (map[string]any, error) {
+	inst, err := s.instanceMgr.GetPluginInstance(kt, instanceID)
+	if err != nil {
+		return nil, err
+	}
+
+	if inst.PluginName != pluginName {
+		logs.Errorf("plugin instance %s belongs to plugin %s, cannot be used by plugin %s, rid: %s",
+			instanceID, inst.PluginName, pluginName, kt.Rid)
+		return nil, errf.Newf(errf.InvalidParameter,
+			"plugin instance %s belongs to plugin %s, cannot be used by plugin %s",
+			instanceID, inst.PluginName, pluginName)
+	}
+
+	return inst.Properties, nil
+}
+
+// GetSchema reads plugin schema from SchemaManager (in-memory SchemaCache + DB) with zero southbound HTTP calls.
+func (s *Service) GetSchema(kt *kit.Kit, req *proto.GetSchemaReq) (*coreplugin.PluginSchema, error) {
+	version := req.PluginVersion
+	if version == "" {
+		latest, err := s.getEnabledLatestPlugin(kt, req.Plugin)
+		if err != nil {
+			return nil, err
+		}
+		version = latest.PluginVersion
+	}
+
+	return s.schemaMgr.GetSchema(kt, coreplugin.PluginInfo{
+		Name:    req.Plugin,
+		Version: version,
+	})
+}
+
+// Health probes the plugin's southbound health endpoint and returns plugin_version.
+func (s *Service) Health(kt *kit.Kit, req *proto.HealthReq) (*proto.HealthResult, error) {
+	latest, err := s.getLatestPlugin(kt, req.Plugin)
+	if err != nil {
+		return nil, err
+	}
+
+	switch latest.Protocol {
+	case enumor.IaCPluginProtocolHTTP:
+		return s.httpPlugin.Health(kt, latest)
+	case enumor.IaCPluginProtocolTFProvider:
+		// TODO: implement tf_provider subprocess health check
+		return nil, errf.Newf(errf.Aborted, "plugin %s@%s protocol %s is not supported yet",
+			req.Plugin, latest.PluginVersion, latest.Protocol)
+	default:
+		return nil, errf.Newf(errf.Aborted, "unsupported iac plugin protocol: %s", latest.Protocol)
+	}
+}
+
+// Execute resolves the route context and dispatches Execute by plugin protocol.
+func (s *Service) Execute(kt *kit.Kit, req *proto.ExecuteReq) (*proto.ExecuteResult, error) {
+	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationExecute)
+	if err != nil {
+		return nil, err
+	}
+
+	switch routeCtx.Plugin.Protocol {
+	case enumor.IaCPluginProtocolHTTP:
+		return s.httpPlugin.Execute(kt, routeCtx.Plugin, routeCtx.Schema, routeCtx.Properties, req)
+	case enumor.IaCPluginProtocolTFProvider:
+		// TODO: implement tf_provider subprocess execute
+		return nil, errf.Newf(errf.Aborted, "plugin %s@%s protocol %s is not supported yet",
+			routeCtx.Plugin.PluginName, routeCtx.Plugin.PluginVersion, routeCtx.Plugin.Protocol)
+	default:
+		return nil, errf.Newf(errf.Aborted, "unsupported iac plugin protocol: %s", routeCtx.Plugin.Protocol)
+	}
+}
+
+// Plan resolves the route context and dispatches Plan by plugin protocol.
+func (s *Service) Plan(kt *kit.Kit, req *proto.PlanReq) (*proto.PlanResult, error) {
+	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationPlan)
+	if err != nil {
+		return nil, err
+	}
+
+	switch routeCtx.Plugin.Protocol {
+	case enumor.IaCPluginProtocolHTTP:
+		return s.httpPlugin.Plan(kt, routeCtx.Plugin, routeCtx.Schema, routeCtx.Properties, req)
+	case enumor.IaCPluginProtocolTFProvider:
+		// TODO: implement tf_provider subprocess plan
+		return nil, errf.Newf(errf.Aborted, "plugin %s@%s protocol %s is not supported yet",
+			routeCtx.Plugin.PluginName, routeCtx.Plugin.PluginVersion, routeCtx.Plugin.Protocol)
+	default:
+		return nil, errf.Newf(errf.Aborted, "unsupported iac plugin protocol: %s", routeCtx.Plugin.Protocol)
+	}
+}
+
+// GetResult resolves the route context and dispatches GetResult by plugin protocol.
+func (s *Service) GetResult(kt *kit.Kit, req *proto.GetResultReq) (*proto.ExecuteResult, error) {
+	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationGetResult)
+	if err != nil {
+		return nil, err
+	}
+
+	switch routeCtx.Plugin.Protocol {
+	case enumor.IaCPluginProtocolHTTP:
+		return s.httpPlugin.GetResult(kt, routeCtx.Plugin, routeCtx.Properties, req)
+	case enumor.IaCPluginProtocolTFProvider:
+		// TODO: implement tf_provider subprocess get result
+		return nil, errf.Newf(errf.Aborted, "plugin %s@%s protocol %s is not supported yet",
+			routeCtx.Plugin.PluginName, routeCtx.Plugin.PluginVersion, routeCtx.Plugin.Protocol)
+	default:
+		return nil, errf.Newf(errf.Aborted, "unsupported iac plugin protocol: %s", routeCtx.Plugin.Protocol)
+	}
+}
+
+// Stop resolves the route context and dispatches Stop by plugin protocol.
+func (s *Service) Stop(kt *kit.Kit, req *proto.StopReq) (*proto.ExecuteResult, error) {
+	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationStop)
+	if err != nil {
+		return nil, err
+	}
+
+	switch routeCtx.Plugin.Protocol {
+	case enumor.IaCPluginProtocolHTTP:
+		return s.httpPlugin.Stop(kt, routeCtx.Plugin, routeCtx.Properties, req)
+	case enumor.IaCPluginProtocolTFProvider:
+		// TODO: implement tf_provider subprocess stop
+		return nil, errf.Newf(errf.Aborted, "plugin %s@%s protocol %s is not supported yet",
+			routeCtx.Plugin.PluginName, routeCtx.Plugin.PluginVersion, routeCtx.Plugin.Protocol)
+	default:
+		return nil, errf.Newf(errf.Aborted, "unsupported iac plugin protocol: %s", routeCtx.Plugin.Protocol)
+	}
+}
+
+// Validate resolves the route context and dispatches Validate by plugin protocol.
+func (s *Service) Validate(kt *kit.Kit, req *proto.ValidateReq) (*proto.ValidateResult, error) {
+	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationValidate)
+	if err != nil {
+		return nil, err
+	}
+
+	switch routeCtx.Plugin.Protocol {
+	case enumor.IaCPluginProtocolHTTP:
+		return s.httpPlugin.Validate(kt, routeCtx.Plugin, routeCtx.Properties, req)
+	case enumor.IaCPluginProtocolTFProvider:
+		// TODO: implement tf_provider subprocess validate
+		return nil, errf.Newf(errf.Aborted, "plugin %s@%s protocol %s is not supported yet",
+			routeCtx.Plugin.PluginName, routeCtx.Plugin.PluginVersion, routeCtx.Plugin.Protocol)
+	default:
+		return nil, errf.Newf(errf.Aborted, "unsupported iac plugin protocol: %s", routeCtx.Plugin.Protocol)
+	}
+}
+
+// Import resolves the route context and dispatches Import by plugin protocol.
+func (s *Service) Import(kt *kit.Kit, req *proto.ImportReq) (*proto.StateResult, error) {
+	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationImport)
+	if err != nil {
+		return nil, err
+	}
+
+	switch routeCtx.Plugin.Protocol {
+	case enumor.IaCPluginProtocolHTTP:
+		return s.httpPlugin.Import(kt, routeCtx.Plugin, routeCtx.Properties, req)
+	case enumor.IaCPluginProtocolTFProvider:
+		// TODO: implement tf_provider subprocess import
+		return nil, errf.Newf(errf.Aborted, "plugin %s@%s protocol %s is not supported yet",
+			routeCtx.Plugin.PluginName, routeCtx.Plugin.PluginVersion, routeCtx.Plugin.Protocol)
+	default:
+		return nil, errf.Newf(errf.Aborted, "unsupported iac plugin protocol: %s", routeCtx.Plugin.Protocol)
+	}
+}
+
+// Refresh resolves the route context and dispatches Refresh by plugin protocol.
+func (s *Service) Refresh(kt *kit.Kit, req *proto.RefreshReq) (*proto.StateResult, error) {
+	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationRefresh)
+	if err != nil {
+		return nil, err
+	}
+
+	switch routeCtx.Plugin.Protocol {
+	case enumor.IaCPluginProtocolHTTP:
+		return s.httpPlugin.Refresh(kt, routeCtx.Plugin, routeCtx.Properties, req)
+	case enumor.IaCPluginProtocolTFProvider:
+		// TODO: implement tf_provider subprocess refresh
+		return nil, errf.Newf(errf.Aborted, "plugin %s@%s protocol %s is not supported yet",
+			routeCtx.Plugin.PluginName, routeCtx.Plugin.PluginVersion, routeCtx.Plugin.Protocol)
+	default:
+		return nil, errf.Newf(errf.Aborted, "unsupported iac plugin protocol: %s", routeCtx.Plugin.Protocol)
+	}
+}
+
+// ReadData resolves the route context and dispatches ReadData by plugin protocol.
+func (s *Service) ReadData(kt *kit.Kit, req *proto.ReadDataReq) (*proto.ReadDataResult, error) {
+	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationReadData)
+	if err != nil {
+		return nil, err
+	}
+
+	switch routeCtx.Plugin.Protocol {
+	case enumor.IaCPluginProtocolHTTP:
+		return s.httpPlugin.ReadData(kt, routeCtx.Plugin, routeCtx.Properties, req)
+	case enumor.IaCPluginProtocolTFProvider:
+		// TODO: implement tf_provider subprocess read data
+		return nil, errf.Newf(errf.Aborted, "plugin %s@%s protocol %s is not supported yet",
+			routeCtx.Plugin.PluginName, routeCtx.Plugin.PluginVersion, routeCtx.Plugin.Protocol)
+	default:
+		return nil, errf.Newf(errf.Aborted, "unsupported iac plugin protocol: %s", routeCtx.Plugin.Protocol)
+	}
+}
+
+// List resolves the route context and dispatches List by plugin protocol.
+func (s *Service) List(kt *kit.Kit, req *proto.ListReq) (*proto.ListResult, error) {
+	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationList)
+	if err != nil {
+		return nil, err
+	}
+
+	switch routeCtx.Plugin.Protocol {
+	case enumor.IaCPluginProtocolHTTP:
+		return s.httpPlugin.List(kt, routeCtx.Plugin, routeCtx.Properties, req)
+	case enumor.IaCPluginProtocolTFProvider:
+		// TODO: implement tf_provider subprocess list
+		return nil, errf.Newf(errf.Aborted, "plugin %s@%s protocol %s is not supported yet",
+			routeCtx.Plugin.PluginName, routeCtx.Plugin.PluginVersion, routeCtx.Plugin.Protocol)
+	default:
+		return nil, errf.Newf(errf.Aborted, "unsupported iac plugin protocol: %s", routeCtx.Plugin.Protocol)
+	}
+}
