@@ -35,6 +35,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	iacplugin "hcm/cmd/hc-service/logics/iac-plugin"
 	coreplugin "hcm/pkg/api/core/plugin"
 	proto "hcm/pkg/api/hc-service/iac-plugin"
 	"hcm/pkg/criteria/enumor"
@@ -159,7 +160,7 @@ func TestComposeProposedState_PositiveAndRecompute(t *testing.T) {
 	block := buildCMDBHostBlock()
 
 	// Delete (config == nil) -> proposed_state == nil
-	delState, err := ComposeProposedState(block, map[string]any{"bk_host_id": 10086}, nil, nil)
+	delState, err := iacplugin.ComposeProposedState(block, map[string]any{"bk_host_id": 10086}, nil, nil)
 	assert.NoError(t, err)
 	assert.Nil(t, delState)
 
@@ -172,7 +173,7 @@ func TestComposeProposedState_PositiveAndRecompute(t *testing.T) {
 		"bk_host_id":   10086,
 	}
 	cfg := map[string]any{"bk_biz_id": 213}
-	proposed, err := ComposeProposedState(block, prior, cfg, []string{"bk_module_id"})
+	proposed, err := iacplugin.ComposeProposedState(block, prior, cfg, []string{"bk_module_id"})
 	assert.NoError(t, err)
 	assert.Equal(t, map[string]any{
 		"bk_biz_id":    213,
@@ -219,7 +220,7 @@ func TestComposeProposedState_NegativeValidation(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ComposeProposedState(block, prior, tc.config, tc.recompute)
+			_, err := iacplugin.ComposeProposedState(block, prior, tc.config, tc.recompute)
 			assert.Error(t, err)
 			assert.Equal(t, errf.InvalidParameter, errf.Error(err).Code)
 		})
@@ -355,7 +356,7 @@ func TestComposeProposedState_NestedBlocksAndRecompute(t *testing.T) {
 		"forward_balancer_ids[0].kms_key_id",
 		`labels_map["app.k8s.io/instance"].tag_id`,
 	}
-	proposed, err := ComposeProposedState(block, prior, cfg, recompute)
+	proposed, err := iacplugin.ComposeProposedState(block, prior, cfg, recompute)
 	assert.NoError(t, err)
 	assert.Equal(t, map[string]any{
 		"id":            "ins-10001",
@@ -438,7 +439,7 @@ func TestComposeProposedState_ListToMapWildcardRecompute(t *testing.T) {
 	}
 
 	// List 通配 + Map 通配：命中所有列表项下所有 map key 的 tag_id
-	proposedAll, err := ComposeProposedState(block, prior, cfg, []string{"forward_balancer_ids.labels_map.tag_id"})
+	proposedAll, err := iacplugin.ComposeProposedState(block, prior, cfg, []string{"forward_balancer_ids.labels_map.tag_id"})
 	assert.NoError(t, err)
 	balancers := proposedAll["forward_balancer_ids"].([]any)
 	assert.Nil(t, balancers[0].(map[string]any)["labels_map"].(map[string]any)["env.prod"].(map[string]any)["tag_id"])
@@ -446,7 +447,7 @@ func TestComposeProposedState_ListToMapWildcardRecompute(t *testing.T) {
 	assert.Nil(t, balancers[1].(map[string]any)["labels_map"].(map[string]any)["env.prod"].(map[string]any)["tag_id"])
 
 	// List 通配 + Map 精确含 '.' key：仅命中 env.prod，保留 team
-	proposedDotKey, err := ComposeProposedState(block, prior, cfg, []string{`forward_balancer_ids.labels_map["env.prod"].tag_id`})
+	proposedDotKey, err := iacplugin.ComposeProposedState(block, prior, cfg, []string{`forward_balancer_ids.labels_map["env.prod"].tag_id`})
 	assert.NoError(t, err)
 	balancers2 := proposedDotKey["forward_balancer_ids"].([]any)
 	assert.Nil(t, balancers2[0].(map[string]any)["labels_map"].(map[string]any)["env.prod"].(map[string]any)["tag_id"])
@@ -543,7 +544,7 @@ func TestComposeProposedState_NestedNegativeValidation(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ComposeProposedState(block, prior, tc.config, tc.recompute)
+			_, err := iacplugin.ComposeProposedState(block, prior, tc.config, tc.recompute)
 			assert.Error(t, err)
 			assert.Equal(t, errf.InvalidParameter, errf.Error(err).Code)
 		})
@@ -736,7 +737,11 @@ func TestExecutor_FailedApplyPreservesRefreshedStateAndAllEndpoints(t *testing.T
 	assert.NoError(t, err)
 	assert.Equal(t, "1.2.0", hRes.PluginVersion)
 
-	valRes, err := exec.Validate(kt, routeCtx.Plugin, routeCtx.Properties, &proto.ValidateReq{CommonInstanceReq: commonReq, Config: map[string]any{}})
+	valRes, err := exec.Validate(kt, routeCtx.Plugin, routeCtx.Properties, &proto.ValidateReq{
+		CommonInstanceReq: commonReq,
+		ConfigType:        proto.ConfigTypeResource,
+		Config:            map[string]any{},
+	})
 	assert.NoError(t, err)
 	assert.Len(t, valRes.Diagnostics, 1)
 
@@ -941,7 +946,11 @@ func run50GoroutinesAllEndpoints(t *testing.T, exec *Service, routeCtx *testPlug
 			assert.NoError(t, err)
 			_, err = exec.Stop(kt, routeCtx.Plugin, routeCtx.Properties, &proto.StopReq{CommonInstanceReq: commonRes, ApplyID: "ap-1"})
 			assert.NoError(t, err)
-			_, err = exec.Validate(kt, routeCtx.Plugin, routeCtx.Properties, &proto.ValidateReq{CommonInstanceReq: commonRes, Config: map[string]any{"bk_biz_id": 213}})
+			_, err = exec.Validate(kt, routeCtx.Plugin, routeCtx.Properties, &proto.ValidateReq{
+				CommonInstanceReq: commonRes,
+				ConfigType:        proto.ConfigTypeResource,
+				Config:            map[string]any{"bk_biz_id": 213},
+			})
 			assert.NoError(t, err)
 			_, err = exec.Import(kt, routeCtx.Plugin, routeCtx.Properties, &proto.ImportReq{CommonInstanceReq: commonRes, ImportID: "imp-1"})
 			assert.NoError(t, err)

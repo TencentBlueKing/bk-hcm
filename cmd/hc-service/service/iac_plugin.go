@@ -117,7 +117,7 @@ func (s *Service) initIaCPlugin() error {
 				LockLeaseSeconds: cfg.LockLeaseSeconds,
 			}))
 	}
-	s.pluginRouter, err = router.New(s.clientSet.DataService(), schemaMgr, httpPlugin)
+	s.pluginRouter, err = router.New(dataCli, schemaMgr, httpPlugin, poolRegistry, entries)
 	if err != nil {
 		return fmt.Errorf("new plugin router failed, err: %v", err)
 	}
