@@ -187,6 +187,7 @@ func (s *Service) apiSet() *restful.Container {
 		ResSyncCli:   ressync.NewClient(s.cloudAdaptor, s.clientSet.DataService()),
 		HTTPPlugin:   s.iacPlugin.httpPlugin,
 		PluginRouter: s.pluginRouter,
+		PoolRegistry: s.iacPlugin.poolRegistry,
 	}
 
 	account.InitAccountService(c)
