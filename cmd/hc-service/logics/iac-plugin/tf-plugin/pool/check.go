@@ -47,7 +47,7 @@ func (p *PluginPool) checkLoop() {
 // checkOnce 一轮巡检：
 //  1. 锁外检查进程是否退出、连接是否可用；
 //  2. 删除已退出的进程（准备中的以"未执行"结束这次准备），关闭连接不可用的 running 进程；
-//  3. 补足或回收空闲进程。
+//  3. 对齐保底进程数并回收超时空闲进程。
 func (p *PluginPool) checkOnce() {
 	procs := p.processesWithManager()
 
@@ -105,27 +105,25 @@ func (p *PluginPool) processesWithManager() []*pluginProcess {
 	return procs
 }
 
-// reconcileIdleLocked 让空闲进程数回到 MinIdleProcesses：少了补建，多了回收超时的。
+// reconcileIdleLocked 让池内活跃进程数向 MinIdleProcesses 对齐：少了补建，多了回收空闲超时的。
 //
-// 空闲进程指 running、没有在途 lease 且不在腾位的进程，不论是否已配置；预热中（starting 且未绑定）的进程
-// 拉起后就是空闲进程，也计入。回收只处理超出下限的部分，空闲最久的先回收，所以回收后空闲数不会低于下限。
+// 活跃进程指未进入 closing 的进程（包含 running、configuring、starting），无论是否正在处理请求；
+// 只要活跃进程数已达到 MinIdleProcesses 就不再额外补建。回收只处理超出下限的部分且仅回收空闲超时进程，
+// 空闲最久的先回收，保证回收后活跃进程数不低于下限。
 func (p *PluginPool) reconcileIdleLocked(now time.Time) {
-	idle := 0
+	active := 0
 	var expired []*pluginProcess
 	for _, proc := range p.procs {
-		switch {
-		case proc.idle():
-			idle++
-			if now.Sub(proc.idleSince) >= p.cfg.IdleReclaimTimeout {
-				expired = append(expired, proc)
-			}
-		case proc.state == stateStarting && proc.binding == nil:
-			idle++
+		if proc.state != stateClosing {
+			active++
+		}
+		if proc.idle() && now.Sub(proc.idleSince) >= p.cfg.IdleReclaimTimeout {
+			expired = append(expired, proc)
 		}
 	}
 
-	if idle < p.cfg.MinIdleProcesses {
-		n := min(p.cfg.MinIdleProcesses-idle, p.cfg.MaxProcesses-len(p.procs))
+	if active < p.cfg.MinIdleProcesses {
+		n := min(p.cfg.MinIdleProcesses-active, p.cfg.MaxProcesses-len(p.procs))
 		for i := 0; i < n; i++ {
 			p.startCreateLocked(nil)
 		}
@@ -133,7 +131,7 @@ func (p *PluginPool) reconcileIdleLocked(now time.Time) {
 	}
 
 	slices.SortFunc(expired, compareIdle)
-	n := min(idle-p.cfg.MinIdleProcesses, len(expired))
+	n := min(active-p.cfg.MinIdleProcesses, len(expired))
 	for _, proc := range expired[:n] {
 		p.closeProcessLocked(proc)
 	}
