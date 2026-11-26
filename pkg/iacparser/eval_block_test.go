@@ -365,3 +365,31 @@ func TestParser_EvalBlock_ForbiddenFunctions(t *testing.T) {
 		})
 	}
 }
+
+// TestParseAddressAndFieldPathSteps 测试 ParseAddress 返回的结构化 AttrSteps 与 ParseFieldPath 边界校验。
+func TestParseAddressAndFieldPathSteps(t *testing.T) {
+	parsed, err := ParseAddress(`module.net.tencentcloud_instance.web[0].labels_map["app.k8s.io/name"].disks[1].id`)
+	assert.NoError(t, err)
+	assert.Equal(t, "module.net.tencentcloud_instance.web[0]", parsed.BlockID)
+	assert.Equal(t, []FieldPathStep{
+		{Kind: FieldPathStepAttr, Attr: "labels_map"},
+		{Kind: FieldPathStepMapKey, MapKey: "app.k8s.io/name"},
+		{Kind: FieldPathStepAttr, Attr: "disks"},
+		{Kind: FieldPathStepIndex, Index: 1},
+		{Kind: FieldPathStepAttr, Attr: "id"},
+	}, parsed.AttrSteps)
+
+	steps, err := ParseFieldPath(`labels_map["my key"][0].value`)
+	assert.NoError(t, err)
+	assert.Equal(t, []FieldPathStep{
+		{Kind: FieldPathStepAttr, Attr: "labels_map"},
+		{Kind: FieldPathStepMapKey, MapKey: "my key"},
+		{Kind: FieldPathStepIndex, Index: 0},
+		{Kind: FieldPathStepAttr, Attr: "value"},
+	}, steps)
+
+	for _, invalid := range []string{"", "   ", " tags", "tags. owner", ".tags", "tags..owner", `tags["unclosed`} {
+		_, parseErr := ParseFieldPath(invalid)
+		assert.Error(t, parseErr, "expected error for path %q", invalid)
+	}
+}

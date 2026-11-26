@@ -21,8 +21,12 @@
 package action
 
 import (
+	"time"
+
 	"hcm/pkg/async/action/run"
 	"hcm/pkg/criteria/enumor"
+	"hcm/pkg/dal/table/types"
+	"hcm/pkg/kit"
 )
 
 // Action 异步任务必须实现的运行接口。
@@ -43,4 +47,27 @@ type RollbackAction interface {
 type ParameterAction interface {
 	// ParameterNew 返回新的参数结构。返回参数可以实现 Decoder 接口，自定义解码方式。
 	ParameterNew() (params interface{})
+}
+
+// HoldResult 用于异步任务主动挂起等待。Action 返回该结果时，框架会持久化 Checkpoint，
+// 把任务置回 TaskPending 并释放 worker，等待 After 时间后重新放回队列继续执行。
+type HoldResult struct {
+	// Checkpoint 需要保存到 async_flow_task.result 的检查点数据。
+	Checkpoint any
+	// After 重新入队的等待时间，<= 0 时使用框架默认值。
+	After time.Duration
+}
+
+// CancelTask CancelFlow 回调 CancelAction 时传入的任务信息。
+type CancelTask struct {
+	FlowID string
+	TaskID string
+	Params types.JsonField
+	Result types.JsonField
+}
+
+// CancelAction Action 如果需要在任务取消时清理远端状态，可实现该接口。
+// CancelFlow 取消非终态且 result 非空的任务时会调用 Cancel。
+type CancelAction interface {
+	Cancel(kt *kit.Kit, task CancelTask) error
 }

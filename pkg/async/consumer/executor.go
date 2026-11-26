@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,8 +42,11 @@ import (
 	"hcm/pkg/kit"
 	"hcm/pkg/logs"
 	"hcm/pkg/metrics"
+	"hcm/pkg/tools/maps"
 	"hcm/pkg/tools/retry"
 	"hcm/pkg/tools/times"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // Executor （执行器）: 准备任务执行所需要的超时控制，共享数据等工具，并执行任务。
@@ -88,6 +92,9 @@ type executor struct {
 	sharedWorkerNum       uint                              // 共享worker数量
 	fastTaskThresholdSec  float64                           // 快任务的阈值，执行时间小于这个值的任务为快任务，反之为慢，单位秒
 	closeCh               chan struct{}
+	holdMu                sync.Mutex
+	holdClosed            bool
+	holdTimers            map[string]*time.Timer
 	mc                    *metric
 	GetSchedulerFunc      func() Scheduler
 }
@@ -99,6 +106,9 @@ func (exec *executor) SetGetSchedulerFunc(f func() Scheduler) {
 
 // NewExecutor 实例化任务执行器
 func NewExecutor(kt *kit.Kit, bd backend.Backend, opt *ExecutorOption, mc *metric) Executor {
+	if mc == nil {
+		mc = initMetric(prometheus.NewRegistry())
+	}
 	return &executor{
 		kt:                    kt,
 		backend:               bd,
@@ -107,6 +117,7 @@ func NewExecutor(kt *kit.Kit, bd backend.Backend, opt *ExecutorOption, mc *metri
 		initQueue:             NewTaskInitQueue(opt.InitQueueCapacity, mc),
 		taskTypeTimeWindowMap: make(map[enumor.ActionName]*TimeWindow),
 		closeCh:               make(chan struct{}, 1),
+		holdTimers:            make(map[string]*time.Timer),
 		taskExecTimeoutSec:    opt.TaskExecTimeoutSec,
 		fastTaskWorkerRatio:   opt.FastTaskWorkerRatio,
 		fastTaskWorkerNum:     uint(float64(opt.WorkerNumber) * opt.FastTaskWorkerRatio),
@@ -165,35 +176,42 @@ func (exec *executor) fastTaskWorker() {
 // - 第二阶段：如果慢任务队列为空，则阻塞等待任意队列的任务到达
 func (exec *executor) sharedTaskWorker() {
 	defer exec.workerWg.Done()
-	for {
+	slowCh, fastCh := exec.slowTaskQueue, exec.fastTaskQueue
+	for slowCh != nil || fastCh != nil {
 		// 第一阶段：非阻塞优先检查慢任务队列
 		// 使用非阻塞select确保慢任务优先级，避免快任务抢占慢任务的执行机会
-		select {
-		case <-exec.closeCh:
-			return
-		case task := <-exec.slowTaskQueue:
-			// 慢任务队列有任务，立即处理
-			if err := exec.workerDo(task); err != nil {
-				logs.Errorf("%s: executor shared task worker workerDo exec failed, err: %v, taskID: %s, "+
-					"action: %s, rid: %s", constant.AsyncTaskWarnSign, err, task.ID, task.ActionName, task.Kit.Rid)
+		if slowCh != nil {
+			select {
+			case task, ok := <-slowCh:
+				if !ok {
+					slowCh = nil
+					continue
+				}
+				if err := exec.workerDo(task); err != nil {
+					logs.Errorf("%s: executor shared task worker workerDo exec failed, err: %v, taskID: %s, "+
+						"action: %s, rid: %s", constant.AsyncTaskWarnSign, err, task.ID, task.ActionName, task.Kit.Rid)
+				}
+				continue
+			default:
 			}
-			// 处理完成后继续下一轮循环，再次优先检查慢任务队列
-			continue
-		default:
-			// 慢任务队列为空，进入第二阶段
 		}
 
 		// 第二阶段：阻塞等待任意队列的任务到达
-		// 当慢任务队列为空时，公平地监听两个队列，哪个队列先来任务就先处理，处理完重新回到第一阶段
 		select {
-		case <-exec.closeCh:
-			return
-		case task := <-exec.slowTaskQueue:
+		case task, ok := <-slowCh:
+			if !ok {
+				slowCh = nil
+				continue
+			}
 			if err := exec.workerDo(task); err != nil {
 				logs.Errorf("%s: executor shared task worker workerDo exec failed, err: %v, taskID: %s, "+
 					"action: %s, rid: %s", constant.AsyncTaskWarnSign, err, task.ID, task.ActionName, task.Kit.Rid)
 			}
-		case task := <-exec.fastTaskQueue:
+		case task, ok := <-fastCh:
+			if !ok {
+				fastCh = nil
+				continue
+			}
 			if err := exec.workerDo(task); err != nil {
 				logs.Errorf("%s: executor shared task worker workerDo exec failed, err: %v, taskID: %s, "+
 					"action: %s, rid: %s", constant.AsyncTaskWarnSign, err, task.ID, task.ActionName, task.Kit.Rid)
@@ -236,8 +254,14 @@ func (exec *executor) initWorkerTask(flow *Flow, task *Task) {
 		return exec.backend.BatchUpdateFlow(kt, []model.Flow{{ID: flow.ID, ShareData: data}})
 	}
 
+	task.HoldAfter = 0
+	execKit := run.NewExecuteContextWithMeta(task.Kit, flow.ShareData, run.TaskMeta{
+		FlowID:     task.FlowID,
+		TaskID:     task.ID,
+		PrevResult: task.Result,
+	})
 	// 设置task执行所需要的 kit，更新Task函数，所属流
-	task.InitDep(run.NewExecuteContext(task.Kit, flow.ShareData), func(taskKit *kit.Kit, task *model.Task) error {
+	task.InitDep(execKit, func(taskKit *kit.Kit, task *model.Task) error {
 		return exec.backend.UpdateTask(exec.kt, task)
 	}, flow)
 
@@ -260,10 +284,8 @@ func (exec *executor) initWorkerTask(flow *Flow, task *Task) {
 
 // 任务执行体
 func (exec *executor) workerDo(task *Task) (err error) {
-	// cancelMap清理执行成功/失败的任务
-	defer exec.cancelMap.Delete(task.ID)
-	// 无论任务成功还是失败，都需要交给scheduler分析任务流的状态,执行完的任务回写到scheduler用于获取待执行的任务
-	defer exec.GetSchedulerFunc().EntryTask(task)
+	// 退出时先清理 cancelMap，主动挂起的任务延迟重入，其余任务回写 scheduler。
+	defer exec.finishWorkerTask(task)
 	var runErr error
 	var failedRet any
 
@@ -293,9 +315,9 @@ func (exec *executor) workerDo(task *Task) (err error) {
 			return
 		}
 		err = runErr
-		logs.Errorf("task run failed, err: %v, taskID: %s, flowID: %s, action: %s, task: %+v, result: %+v, "+
-			"exeRid: %s, rid: %s", runErr, task.ID, task.FlowID, task.ActionName, task, failedRet, exec.kt.Rid,
-			taskRid(task))
+		logs.Errorf("task run failed, err: %v, taskID: %s, flowID: %s, actionID: %s, action: %s, state: %s, "+
+			"exeRid: %s, rid: %s", runErr, task.ID, task.FlowID, task.ActionID, task.ActionName, task.State,
+			exec.kt.Rid, taskRid(task))
 		if errf.IsContextCanceled(runErr) {
 			task.State = enumor.TaskCancel
 			return
@@ -340,6 +362,15 @@ func (exec *executor) workerDo(task *Task) (err error) {
 		return false, nil, nil
 	})
 	return nil
+}
+
+func (exec *executor) finishWorkerTask(task *Task) {
+	exec.cancelMap.Delete(task.ID)
+	if task.State == enumor.TaskPending && task.HoldAfter > 0 {
+		exec.scheduleHoldReentry(task)
+		return
+	}
+	exec.GetSchedulerFunc().EntryTask(task)
 }
 
 // runTaskOnce 只有执行Action运行逻辑失败才会允许重试，更改状态失败不进行重试。
@@ -396,6 +427,9 @@ func (exec *executor) runTaskOnce(task *Task, act action.Action) (needRetry bool
 			return true, result, fmt.Errorf("run failed, err: %v, time: %s",
 				err, times.ConvStdTimeNow())
 		}
+		if hold, ok := result.(*action.HoldResult); ok && hold != nil {
+			return exec.handleHoldResult(task, hold)
+		}
 
 		exec.mc.taskExecCostSec.WithLabelValues(dims.bkBizIDLabel(), dims.vendor, dims.operation,
 			string(task.Flow.Name), string(task.ActionName), string(enumor.TaskSuccess)).Observe(cost.Seconds())
@@ -413,6 +447,71 @@ func (exec *executor) runTaskOnce(task *Task, act action.Action) (needRetry bool
 	}
 
 	return false, nil, nil
+}
+
+func (exec *executor) handleHoldResult(task *Task, hold *action.HoldResult) (bool, any, error) {
+	if task.Kit != nil && task.Kit.Ctx != nil && task.Kit.Ctx.Err() != nil {
+		return false, nil, context.Canceled
+	}
+	after := hold.After
+	if after <= 0 {
+		after = DefaultHoldDelay
+	}
+	if err := exec.UpdateTaskStateResult(task, enumor.TaskPending, hold.Checkpoint); err != nil {
+		return false, nil, err
+	}
+	task.HoldAfter = after
+	logs.Infof("task action held, taskID: %s, flowID: %s, action: %s, holdAfter: %s, exeRid: %s, rid: %s",
+		task.ID, task.FlowID, task.ActionName, after, exec.kt.Rid, taskRid(task))
+	return false, nil, nil
+}
+
+func (exec *executor) scheduleHoldReentry(task *Task) {
+	if task.Kit != nil && task.Kit.Ctx != nil && task.Kit.Ctx.Err() != nil {
+		return
+	}
+	exec.holdMu.Lock()
+	if exec.holdClosed {
+		exec.holdMu.Unlock()
+		return
+	}
+	if old, exists := exec.holdTimers[task.ID]; exists {
+		old.Stop()
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(task.HoldAfter, func() {
+		exec.holdMu.Lock()
+		if exec.holdClosed || exec.holdTimers[task.ID] != timer {
+			exec.holdMu.Unlock()
+			return
+		}
+		delete(exec.holdTimers, task.ID)
+		exec.holdMu.Unlock()
+		exec.GetSchedulerFunc().EntryTask(task)
+	})
+	exec.holdTimers[task.ID] = timer
+	exec.holdMu.Unlock()
+}
+
+func (exec *executor) stopHoldTimers(taskIDs []string) {
+	exec.holdMu.Lock()
+	for _, id := range taskIDs {
+		if timer, exists := exec.holdTimers[id]; exists {
+			timer.Stop()
+			delete(exec.holdTimers, id)
+		}
+	}
+	exec.holdMu.Unlock()
+}
+
+func (exec *executor) closeHoldTimers() {
+	exec.holdMu.Lock()
+	exec.holdClosed = true
+	for _, id := range maps.Keys(exec.holdTimers) {
+		exec.holdTimers[id].Stop()
+		delete(exec.holdTimers, id)
+	}
+	exec.holdMu.Unlock()
 }
 
 // getTimeWindow 并发安全地获取或创建指定任务类型的 TimeWindow
@@ -471,6 +570,7 @@ type InitPayload struct {
 
 // CancelTasks 停止指定id的任务
 func (exec *executor) CancelTasks(taskIDs []string) error {
+	exec.stopHoldTimers(taskIDs)
 	for _, id := range taskIDs {
 		if cancel, ok := exec.cancelMap.Load(id); ok {
 			exec.cancelMap.Delete(id)
@@ -483,40 +583,91 @@ func (exec *executor) CancelTasks(taskIDs []string) error {
 
 // CancelFlow 取消指定id flow
 func (exec *executor) CancelFlow(kt *kit.Kit, flowId string) error {
-
-	taskList, err := exec.backend.ListTask(kt, &backend.ListInput{
-		Filter: tools.EqualExpression("flow_id", flowId),
-		Page:   core.NewDefaultBasePage(),
-	})
+	taskList, err := exec.listAllFlowTasks(kt, flowId)
 	if err != nil {
 		return err
 	}
+	cancelTasks := make([]model.Task, 0)
 	cancelIDs := make([]string, 0)
 	for _, task := range taskList {
 		switch task.State {
-
 		case enumor.TaskPending, enumor.TaskInit, enumor.TaskRollback, enumor.TaskFailed, enumor.TaskRunning:
-			// 	更新数据库状态
-			if err := exec.UpdateTask(&Task{Task: task}, enumor.TaskCancel, string(task.State), nil); err != nil {
-				logs.Errorf("fail to update task state for cancel, err: %v, taskID: %s, flowID: %s, rid: %s",
-					err, task.ID, flowId, kt.Rid)
-			}
+			cancelTasks = append(cancelTasks, task)
 			cancelIDs = append(cancelIDs, task.ID)
 		case enumor.TaskSuccess, enumor.TaskCancel:
-			// 	跳过
+			// 跳过
 		}
 	}
 	if len(cancelIDs) == 0 {
 		return nil
 	}
-	// cancel 后在executor 中写回task canceled状态
-	if err := exec.CancelTasks(cancelIDs); err != nil {
+	if err = exec.CancelTasks(cancelIDs); err != nil {
 		logs.Errorf("fail to cancel task, err: %v, flow id: %s, task ids %v, rid: %s",
 			err, flowId, cancelIDs, kt.Rid)
 		return err
 	}
-
+	for _, task := range cancelTasks {
+		exec.invokeCancelAction(kt, flowId, task)
+		if err := exec.UpdateTask(&Task{Task: task}, enumor.TaskCancel, string(task.State), nil); err != nil {
+			logs.Errorf("fail to update task state for cancel, err: %v, taskID: %s, flowID: %s, rid: %s",
+				err, task.ID, flowId, kt.Rid)
+		}
+	}
 	return nil
+}
+
+func (exec *executor) listAllFlowTasks(kt *kit.Kit, flowID string) ([]model.Task, error) {
+	page := &core.BasePage{
+		Count: false,
+		Start: 0,
+		Limit: core.DefaultMaxPageLimit,
+	}
+	all := make([]model.Task, 0)
+	for {
+		batch, err := exec.backend.ListTask(kt, &backend.ListInput{
+			Filter: tools.EqualExpression("flow_id", flowID),
+			Page:   page,
+		})
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, batch...)
+		if len(batch) < int(page.Limit) {
+			break
+		}
+		page.Start += uint32(page.Limit)
+	}
+	return all, nil
+}
+
+func (exec *executor) invokeCancelAction(kt *kit.Kit, flowID string, task model.Task) {
+	if strings.TrimSpace(string(task.Result)) == "" {
+		return
+	}
+	act, exist := action.GetAction(task.ActionName)
+	if !exist {
+		return
+	}
+	cancelAct, ok := act.(action.CancelAction)
+	if !ok {
+		return
+	}
+	defer func() {
+		if fatal := recover(); fatal != nil {
+			logs.Errorf("cancel action panic, err: %v, flowID: %s, taskID: %s, action: %s, stack: %s, rid: %s",
+				fatal, flowID, task.ID, task.ActionName, debug.Stack(), kt.Rid)
+		}
+	}()
+	cancelTask := action.CancelTask{
+		FlowID: flowID,
+		TaskID: task.ID,
+		Params: task.Params,
+		Result: task.Result,
+	}
+	if err := cancelAct.Cancel(kt, cancelTask); err != nil {
+		logs.Errorf("cancel action callback failed, err: %v, flowID: %s, taskID: %s, action: %s, rid: %s",
+			err, flowID, task.ID, task.ActionName, kt.Rid)
+	}
 }
 
 // Close 执行器关闭函数
@@ -524,14 +675,13 @@ func (exec *executor) Close() {
 
 	logs.Infof("executor receive close cmd, start to close")
 
-	defer close(exec.closeCh)
-	exec.closeCh <- struct{}{}
-
+	exec.closeHoldTimers()
 	exec.initQueue.Close()
 	exec.initWg.Wait()
 	close(exec.fastTaskQueue)
 	close(exec.slowTaskQueue)
 	exec.workerWg.Wait()
+	close(exec.closeCh)
 
 	logs.Infof("executor close success")
 

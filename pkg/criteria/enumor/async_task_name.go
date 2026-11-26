@@ -49,6 +49,7 @@ func (v ActionName) Validate() error {
 		ActionBatchTaskTCloudUnBindTarget, ActionBatchTaskTCloudModifyRsWeight, ActionBatchTaskDeleteListener,
 		ActionBatchTaskSyncLbDelete, ActionBatchTaskSyncLbUpsert:
 	case ActionSyncTCloudLoadBalancer, SyncTCloudLoadBalancerListener:
+	case ActionIaCPlanNode, ActionIaCApplyNode:
 
 	default:
 		return fmt.Errorf("unsupported action name type: %s", v)
@@ -160,4 +161,12 @@ const (
 	ActionSyncTCloudLoadBalancer = "sync_tcloud_load_balancer"
 	// SyncTCloudLoadBalancerListener ...
 	SyncTCloudLoadBalancerListener = "sync_tcloud_load_balancer_listener"
+)
+
+// IaC 相关 Action
+const (
+	// ActionIaCPlanNode IaC Plan 阶段节点执行 Action
+	ActionIaCPlanNode ActionName = "iac_plan_node"
+	// ActionIaCApplyNode IaC Apply 阶段节点执行 Action
+	ActionIaCApplyNode ActionName = "iac_apply_node"
 )

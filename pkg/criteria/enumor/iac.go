@@ -42,3 +42,45 @@ func (k BlockKind) Validate() error {
 		return fmt.Errorf("unsupported block kind: %s", k)
 	}
 }
+
+// ApplyOpType IaC Apply 节点执行操作类型，enumeration values such as: apply/destroy/forget.
+type ApplyOpType string
+
+const (
+	// ApplyOpApply 创建、更新、读取数据源或导入资源。
+	ApplyOpApply ApplyOpType = "apply"
+	// ApplyOpDestroy 销毁云上资源并清理对应状态。
+	ApplyOpDestroy ApplyOpType = "destroy"
+	// ApplyOpForget 仅从状态中移除记录，不操作云上资源。
+	ApplyOpForget ApplyOpType = "forget"
+)
+
+// Validate 检查 Apply 操作类型是否为合法枚举值。
+func (o ApplyOpType) Validate() error {
+	switch o {
+	case ApplyOpApply, ApplyOpDestroy, ApplyOpForget:
+		return nil
+	default:
+		return fmt.Errorf("unsupported apply op type: %s", o)
+	}
+}
+
+// PlanTaskStatus IaC Plan 节点执行状态，enumeration values such as: Succeeded/Failed.
+type PlanTaskStatus string
+
+const (
+	// PlanTaskStatusSucceeded Plan 节点执行成功。
+	PlanTaskStatusSucceeded PlanTaskStatus = "Succeeded"
+	// PlanTaskStatusFailed Plan 节点执行失败。
+	PlanTaskStatusFailed PlanTaskStatus = "Failed"
+)
+
+// Validate 检查 Plan 节点执行状态是否为合法枚举值。
+func (s PlanTaskStatus) Validate() error {
+	switch s {
+	case PlanTaskStatusSucceeded, PlanTaskStatusFailed:
+		return nil
+	default:
+		return fmt.Errorf("unsupported plan task status: %s", s)
+	}
+}

@@ -416,7 +416,11 @@ func (wd *watchDog) handleRunningTasks(kt *kit.Kit, flow model.Flow, ids []strin
 			}
 		}
 
-		taskExecKit := run.NewExecuteContext(task.Kit, flow.ShareData)
+		taskExecKit := run.NewExecuteContextWithMeta(task.Kit, flow.ShareData, run.TaskMeta{
+			FlowID:     task.FlowID,
+			TaskID:     task.ID,
+			PrevResult: task.Result,
+		})
 		task.InitDep(taskExecKit, func(taskKit *kit.Kit, task *model.Task) error {
 			return wd.bd.UpdateTask(kt, task)
 		}, &Flow{Flow: flow})

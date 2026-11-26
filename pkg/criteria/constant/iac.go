@@ -27,4 +27,16 @@ const (
 	MaxBlockIndex = 10000
 	// RootModuleKey 根模块在 ParseReq.Modules 中的固定 key。
 	RootModuleKey = "."
+	// IaCIgnoreChangesAll lifecycle.ignore_changes = all 关键字。
+	IaCIgnoreChangesAll = "all"
+)
+
+// IaC 节点调度默认配置常量。
+const (
+	// DefaultIaCAsyncInitialPollIntervalSec Apply 异步执行时查询结果的间隔（秒）。
+	DefaultIaCAsyncInitialPollIntervalSec = 10
+	// DefaultIaCAsyncCancelGracePeriodSec 取消任务时等待远端停止的最长时间（秒）。
+	DefaultIaCAsyncCancelGracePeriodSec = 30
+	// DefaultIaCAsyncCancelGracePollIntervalSec 取消后等待远端停止期间的轮询间隔（秒）。
+	DefaultIaCAsyncCancelGracePollIntervalSec = 1
 )
