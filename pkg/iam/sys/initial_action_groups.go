@@ -147,88 +147,100 @@ func genCloudSelectionActionGroups() client.ActionGroup {
 
 func genResourceAccessActionGroups() client.ActionGroup {
 	return client.ActionGroup{
-		Name:   "资源接入",
-		NameEn: "Resource Access",
-		SubGroups: []client.ActionGroup{
-			{
-				Name:   "云账号",
-				NameEn: "Cloud account",
-				Actions: []client.ActionWithID{
-					{ID: AccountFind},
-					{ID: AccountImport},
-					{ID: AccountEdit},
-					{ID: SubAccountEdit},
-					{ID: AccountDelete},
-				},
+		Name:      "资源接入",
+		NameEn:    "Resource Access",
+		SubGroups: append(genResourceAccessResSubGroups(), genResourceAccessOpsSubGroups()...),
+	}
+}
+
+// genResourceAccessResSubGroups 资源接入中云账号、插件实例、IaaS、负载均衡和证书管理分组。
+func genResourceAccessResSubGroups() []client.ActionGroup {
+	return []client.ActionGroup{
+		{
+			Name:   "云账号",
+			NameEn: "Cloud account",
+			Actions: []client.ActionWithID{
+				{ID: AccountFind},
+				{ID: AccountImport},
+				{ID: AccountEdit},
+				{ID: SubAccountEdit},
+				{ID: AccountDelete},
 			},
-			{
-				Name:   "插件实例",
-				NameEn: "IaC Plugin Instance",
-				Actions: []client.ActionWithID{
-					{ID: IaCPluginInstanceFind},
-					{ID: IaCPluginInstanceCreate},
-					{ID: IaCPluginInstanceEdit},
-					{ID: IaCPluginInstanceDelete},
-				},
+		},
+		{
+			Name:   "插件实例",
+			NameEn: "IaC Plugin Instance",
+			Actions: []client.ActionWithID{
+				{ID: IaCPluginInstanceFind},
+				{ID: IaCPluginInstanceCreate},
+				{ID: IaCPluginInstanceEdit},
+				{ID: IaCPluginInstanceDelete},
 			},
-			{
-				Name:   "IaaS资源",
-				NameEn: "IaaS Resource Management",
-				Actions: []client.ActionWithID{
-					{ID: ResourceFind},
-					{ID: ResourceAssign},
-					{ID: IaaSResCreate},
-					{ID: IaaSResOperate},
-					{ID: IaaSResDelete},
-				},
+		},
+		{
+			Name:   "IaaS资源",
+			NameEn: "IaaS Resource Management",
+			Actions: []client.ActionWithID{
+				{ID: ResourceFind},
+				{ID: ResourceAssign},
+				{ID: IaaSResCreate},
+				{ID: IaaSResOperate},
+				{ID: IaaSResDelete},
 			},
-			{
-				Name:   "负载均衡",
-				NameEn: "CLB Resource Management",
-				Actions: []client.ActionWithID{
-					{ID: CLBResCreate},
-					{ID: CLBResOperate},
-					{ID: CLBResDelete},
-				},
-			}, {
-				Name:   "证书管理",
-				NameEn: "Cert Resource Management",
-				Actions: []client.ActionWithID{
-					{ID: CertResCreate},
-					{ID: CertResDelete},
-				},
+		},
+		{
+			Name:   "负载均衡",
+			NameEn: "CLB Resource Management",
+			Actions: []client.ActionWithID{
+				{ID: CLBResCreate},
+				{ID: CLBResOperate},
+				{ID: CLBResDelete},
 			},
-			{
-				Name:   "回收站",
-				NameEn: "Recycle Bin",
-				Actions: []client.ActionWithID{
-					{ID: RecycleBinAccess},
-					{ID: RecycleBinOperate},
-					{ID: RecycleBinConfig},
-				},
+		},
+		{
+			Name:   "证书管理",
+			NameEn: "Cert Resource Management",
+			Actions: []client.ActionWithID{
+				{ID: CertResCreate},
+				{ID: CertResDelete},
 			},
-			{
-				Name:   "操作记录",
-				NameEn: "Operation Record",
-				Actions: []client.ActionWithID{
-					{ID: OperationRecordFind},
-				},
+		},
+	}
+}
+
+// genResourceAccessOpsSubGroups 资源接入中回收站、操作记录、COS 和云资源分组。
+func genResourceAccessOpsSubGroups() []client.ActionGroup {
+	return []client.ActionGroup{
+		{
+			Name:   "回收站",
+			NameEn: "Recycle Bin",
+			Actions: []client.ActionWithID{
+				{ID: RecycleBinAccess},
+				{ID: RecycleBinOperate},
+				{ID: RecycleBinConfig},
 			},
-			{
-				Name:   "COS资源",
-				NameEn: "COS Resource",
-				Actions: []client.ActionWithID{
-					{ID: CosBucketCreate},
-					{ID: CosBucketFind},
-					{ID: CosBucketDelete},
-				},
+		},
+		{
+			Name:   "操作记录",
+			NameEn: "Operation Record",
+			Actions: []client.ActionWithID{
+				{ID: OperationRecordFind},
 			},
-			{
-				Name:   "云资源",
-				NameEn: "Cloud Resource",
-				Actions: []client.ActionWithID{
-					{ID: CloudVendorConfig},
-				},
+		},
+		{
+			Name:   "COS资源",
+			NameEn: "COS Resource",
+			Actions: []client.ActionWithID{
+				{ID: CosBucketCreate},
+				{ID: CosBucketFind},
+				{ID: CosBucketDelete},
+			},
+		},
+		{
+			Name:   "云资源",
+			NameEn: "Cloud Resource",
+			Actions: []client.ActionWithID{
+				{ID: CloudVendorConfig},
 			},
 		},
 	}
