@@ -764,3 +764,201 @@ func TestPluginInstanceCRUDFullOverwriteAndMetadataPartialUpdate(t *testing.T) {
 		t.Fatalf("DeletePluginInstance failed: err=%v, deleted=%v", err, env.deleted)
 	}
 }
+
+func buildEmptyStructureTestBlock() *tfjson.SchemaBlock {
+	return &tfjson.SchemaBlock{
+		Attributes: map[string]*tfjson.SchemaAttribute{
+			"subscription_id": {AttributeType: cty.String, Required: true},
+			"sensitive_list": {
+				Optional:  true,
+				Sensitive: true,
+				AttributeNestedType: &tfjson.SchemaNestedAttributeType{
+					NestingMode: tfjson.SchemaNestingModeList,
+					Attributes: map[string]*tfjson.SchemaAttribute{
+						"token": {AttributeType: cty.String, Optional: true},
+					},
+				},
+			},
+		},
+		NestedBlocks: map[string]*tfjson.SchemaBlockType{
+			"features": {
+				NestingMode: tfjson.SchemaNestingModeList,
+				Block: &tfjson.SchemaBlock{
+					Attributes: map[string]*tfjson.SchemaAttribute{
+						"name": {AttributeType: cty.String, Optional: true},
+					},
+				},
+			},
+			"empty_list": {
+				NestingMode: tfjson.SchemaNestingModeList,
+				Block: &tfjson.SchemaBlock{
+					Attributes: map[string]*tfjson.SchemaAttribute{
+						"name": {AttributeType: cty.String, Optional: true},
+					},
+				},
+			},
+			"blocks": {
+				NestingMode: tfjson.SchemaNestingModeList,
+				Block: &tfjson.SchemaBlock{
+					NestedBlocks: map[string]*tfjson.SchemaBlockType{
+						"child": {
+							NestingMode: tfjson.SchemaNestingModeList,
+							Block: &tfjson.SchemaBlock{
+								Attributes: map[string]*tfjson.SchemaAttribute{
+									"k": {AttributeType: cty.String, Optional: true},
+								},
+							},
+						},
+					},
+				},
+			},
+			"single_block": {
+				NestingMode: tfjson.SchemaNestingModeSingle,
+				Block: &tfjson.SchemaBlock{
+					Attributes: map[string]*tfjson.SchemaAttribute{
+						"opt": {AttributeType: cty.String, Optional: true},
+					},
+				},
+			},
+			"map_block": {
+				NestingMode: tfjson.SchemaNestingModeMap,
+				Block: &tfjson.SchemaBlock{
+					Attributes: map[string]*tfjson.SchemaAttribute{
+						"opt": {AttributeType: cty.String, Optional: true},
+					},
+				},
+			},
+			"secret_only_single": {
+				NestingMode: tfjson.SchemaNestingModeSingle,
+				Block: &tfjson.SchemaBlock{
+					Attributes: map[string]*tfjson.SchemaAttribute{
+						"token": {AttributeType: cty.String, Optional: true, Sensitive: true},
+					},
+				},
+			},
+		},
+	}
+}
+
+func TestSplitAndMergePropertiesPreservesEmptyStructures(t *testing.T) {
+	block := buildEmptyStructureTestBlock()
+	input := map[string]any{
+		"subscription_id": "sub-123",
+		"features":        []any{map[string]any{}, map[string]any{"name": "a"}},
+		"empty_list":      []any{},
+		"blocks":          []any{map[string]any{"child": []any{}}},
+		"single_block":    map[string]any{},
+		"map_block":       map[string]any{"a": map[string]any{}},
+		"sensitive_list":  []any{map[string]any{}},
+		"secret_only_single": map[string]any{
+			"token": "sec-1",
+		},
+	}
+
+	attrs, secretAttrs, err := splitAndValidateProperties(block, input)
+	if err != nil {
+		t.Fatalf("splitAndValidateProperties failed: %v", err)
+	}
+
+	wantAttrs := map[string]any{
+		"subscription_id":    "sub-123",
+		"features":           []any{map[string]any{}, map[string]any{"name": "a"}},
+		"empty_list":         []any{},
+		"blocks":             []any{map[string]any{"child": []any{}}},
+		"single_block":       map[string]any{},
+		"map_block":          map[string]any{"a": map[string]any{}},
+		"secret_only_single": map[string]any{},
+	}
+	wantSecrets := map[string]any{
+		"sensitive_list":     []any{map[string]any{}},
+		"secret_only_single": map[string]any{"token": "sec-1"},
+	}
+
+	if !reflect.DeepEqual(attrs, wantAttrs) {
+		t.Fatalf("attrs mismatch:\ngot:  %#v\nwant: %#v", attrs, wantAttrs)
+	}
+	if !reflect.DeepEqual(secretAttrs, wantSecrets) {
+		t.Fatalf("secretAttrs mismatch:\ngot:  %#v\nwant: %#v", secretAttrs, wantSecrets)
+	}
+	if merged := mergeInstanceProperties(attrs, secretAttrs); !reflect.DeepEqual(merged, input) {
+		t.Fatalf("merged mismatch:\ngot:  %#v\nwant: %#v", merged, input)
+	}
+
+	// Single empty object in list [{}], multiple [{}, {}], empty map {}, and nil omission.
+	input2 := map[string]any{
+		"subscription_id": "sub-123",
+		"features":        []any{map[string]any{}},
+		"empty_list":      []any{map[string]any{}, map[string]any{}},
+		"map_block":       map[string]any{},
+		"single_block":    nil,
+	}
+	attrs2, secretAttrs2, err := splitAndValidateProperties(block, input2)
+	if err != nil {
+		t.Fatalf("splitAndValidateProperties input2 failed: %v", err)
+	}
+	merged2 := mergeInstanceProperties(attrs2, secretAttrs2)
+	wantMerged2 := map[string]any{
+		"subscription_id": "sub-123",
+		"features":        []any{map[string]any{}},
+		"empty_list":      []any{map[string]any{}, map[string]any{}},
+		"map_block":       map[string]any{},
+	}
+	if !reflect.DeepEqual(merged2, wantMerged2) {
+		t.Fatalf("merged2 mismatch:\ngot:  %#v\nwant: %#v", merged2, wantMerged2)
+	}
+	if len(secretAttrs2) != 0 {
+		t.Fatalf("input2 should not produce secret attrs, got: %#v", secretAttrs2)
+	}
+}
+
+func TestSplitPropertiesRejectsDisallowedEmptyStructures(t *testing.T) {
+	block := &tfjson.SchemaBlock{
+		NestedBlocks: map[string]*tfjson.SchemaBlockType{
+			"min_one_list": {
+				NestingMode: tfjson.SchemaNestingModeList,
+				MinItems:    1,
+				Block: &tfjson.SchemaBlock{
+					Attributes: map[string]*tfjson.SchemaAttribute{
+						"name": {AttributeType: cty.String, Optional: true},
+					},
+				},
+			},
+			"req_field_list": {
+				NestingMode: tfjson.SchemaNestingModeList,
+				Block: &tfjson.SchemaBlock{
+					Attributes: map[string]*tfjson.SchemaAttribute{
+						"name": {AttributeType: cty.String, Required: true},
+					},
+				},
+			},
+			"req_field_single": {
+				NestingMode: tfjson.SchemaNestingModeSingle,
+				Block: &tfjson.SchemaBlock{
+					Attributes: map[string]*tfjson.SchemaAttribute{
+						"name": {AttributeType: cty.String, Required: true},
+					},
+				},
+			},
+		},
+	}
+
+	if _, _, err := splitAndValidateProperties(block, map[string]any{
+		"min_one_list": []any{},
+	}); err == nil || !strings.Contains(err.Error(), "requires at least 1 items") {
+		t.Fatalf("expected min_items error for [], got: %v", err)
+	}
+
+	if _, _, err := splitAndValidateProperties(block, map[string]any{
+		"min_one_list":   []any{map[string]any{}},
+		"req_field_list": []any{map[string]any{}},
+	}); err == nil || !strings.Contains(err.Error(), `required property "req_field_list[0].name" is missing`) {
+		t.Fatalf("expected missing required field error for [{}], got: %v", err)
+	}
+
+	if _, _, err := splitAndValidateProperties(block, map[string]any{
+		"min_one_list":     []any{map[string]any{}},
+		"req_field_single": map[string]any{},
+	}); err == nil || !strings.Contains(err.Error(), `required property "req_field_single.name" is missing`) {
+		t.Fatalf("expected missing required field error for {}, got: %v", err)
+	}
+}

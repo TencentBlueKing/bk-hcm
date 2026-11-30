@@ -311,7 +311,8 @@ func splitNestedBlockValue(blockType *tfjson.SchemaBlockType, val any, fieldPath
 		if err != nil {
 			return nil, nil, false, false, err
 		}
-		return subAttrs, subSecrets, len(subAttrs) > 0, len(subSecrets) > 0, nil
+		// 显式传入的嵌套块骨架始终由 attrs 保留，即使内部无非敏感字段；secretAttrs 仅在存在敏感字段时写入。
+		return subAttrs, subSecrets, true, len(subSecrets) > 0, nil
 	case tfjson.SchemaNestingModeMap:
 		return splitMapNestedBlock(blockType, val, fieldPath)
 	default:
@@ -338,7 +339,6 @@ func splitSliceNestedBlock(blockType *tfjson.SchemaBlockType, val any, fieldPath
 
 	attrsSlice := make([]any, len(sliceVal))
 	secretSlice := make([]any, len(sliceVal))
-	hasAnyAttrs := false
 	hasAnySecrets := false
 	for i, item := range sliceVal {
 		itemPath := fmt.Sprintf("%s[%d]", fieldPath, i)
@@ -351,12 +351,7 @@ func splitSliceNestedBlock(blockType *tfjson.SchemaBlockType, val any, fieldPath
 		if err != nil {
 			return nil, nil, false, false, err
 		}
-		if len(subAttrs) > 0 {
-			hasAnyAttrs = true
-			attrsSlice[i] = subAttrs
-		} else {
-			attrsSlice[i] = map[string]any{}
-		}
+		attrsSlice[i] = subAttrs
 		if len(subSecrets) > 0 {
 			hasAnySecrets = true
 			secretSlice[i] = subSecrets
@@ -365,7 +360,7 @@ func splitSliceNestedBlock(blockType *tfjson.SchemaBlockType, val any, fieldPath
 		}
 	}
 
-	return attrsSlice, secretSlice, hasAnyAttrs, hasAnySecrets, nil
+	return attrsSlice, secretSlice, true, hasAnySecrets, nil
 }
 
 // splitMapNestedBlock 处理 map 模式的嵌套块字典，校验 MinItems/MaxItems 并按 key 递归校验拆分。
@@ -397,15 +392,13 @@ func splitMapNestedBlock(blockType *tfjson.SchemaBlockType, val any, fieldPath s
 		if err != nil {
 			return nil, nil, false, false, err
 		}
-		if len(subAttrs) > 0 {
-			attrsMap[k] = subAttrs
-		}
+		attrsMap[k] = subAttrs
 		if len(subSecrets) > 0 {
 			secretMap[k] = subSecrets
 		}
 	}
 
-	return attrsMap, secretMap, len(attrsMap) > 0, len(secretMap) > 0, nil
+	return attrsMap, secretMap, true, len(secretMap) > 0, nil
 }
 
 // mergeInstanceProperties 将同构拆分的 attrs 与解密后的 secretAttrs 深度合并为完整 properties。
