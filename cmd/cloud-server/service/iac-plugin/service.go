@@ -45,6 +45,16 @@ func InitService(c *capability.Capability, mutex *lock.EtcdMutex) {
 	h.Add("RegisterIaCPlugin", http.MethodPost, "/iac_plugins/register", s.RegisterIaCPlugin)
 	h.Add("UpgradeIaCPlugin", http.MethodPost, "/iac_plugins/upgrade", s.UpgradeIaCPlugin)
 	h.Add("UpdateIaCPlugin", http.MethodPost, "/iac_plugins/update", s.UpdateIaCPlugin)
+	h.Add("CreateBizIaCPluginInstance", http.MethodPost,
+		"/bizs/{bk_biz_id}/iac_plugins/instance/create", s.CreateBizIaCPluginInstance)
+	h.Add("UpdateBizIaCPluginInstance", http.MethodPatch,
+		"/bizs/{bk_biz_id}/iac_plugins/instance/{id}", s.UpdateBizIaCPluginInstance)
+	h.Add("DeleteBizIaCPluginInstance", http.MethodDelete,
+		"/bizs/{bk_biz_id}/iac_plugins/instance/{id}", s.DeleteBizIaCPluginInstance)
+	h.Add("GetBizIaCPluginInstance", http.MethodGet,
+		"/bizs/{bk_biz_id}/iac_plugins/instance/{id}", s.GetBizIaCPluginInstance)
+	h.Add("ListBizIaCPluginInstance", http.MethodPost,
+		"/bizs/{bk_biz_id}/iac_plugins/instance/list", s.ListBizIaCPluginInstance)
 
 	h.Load(c.WebService)
 }

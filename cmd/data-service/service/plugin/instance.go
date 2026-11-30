@@ -49,6 +49,8 @@ func (svc *service) initIacPluginInstanceRoutes(h *rest.Handler) {
 	h.Add("BatchDeleteIacPluginInstance", http.MethodDelete,
 		"/iac_plugin_instance/batch", svc.BatchDeleteIacPluginInstance)
 	h.Add("ListIacPluginInstance", http.MethodPost, "/iac_plugin_instance/list", svc.ListIacPluginInstance)
+	h.Add("ListIacPluginInstanceCipher", http.MethodPost,
+		"/iac_plugin_instance/cipher/list", svc.ListIacPluginInstanceCipher)
 }
 
 // BatchCreateIacPluginInstance 批量创建 iac_plugin_instance 记录，入库前对 secret_attrs 标量叶子值加密。
@@ -268,6 +270,86 @@ func (svc *service) ListIacPluginInstance(cts *rest.Contexts) (any, error) {
 	return &dataplugin.IacPluginInstanceListResult{Details: details}, nil
 }
 
+// ListIacPluginInstanceCipher 列表查询插件实例，返回 attrs 与 secret_attrs，且不解密 secret_attrs。
+func (svc *service) ListIacPluginInstanceCipher(cts *rest.Contexts) (any, error) {
+	req := new(dataplugin.IacPluginInstanceListReq)
+	if err := cts.DecodeInto(req); err != nil {
+		logs.Errorf("list iac plugin instance cipher decode request failed, err: %v, rid: %s", err, cts.Kit.Rid)
+		return nil, errf.NewFromErr(errf.DecodeRequestFailed, err)
+	}
+
+	if err := req.Validate(); err != nil {
+		logs.Errorf("list iac plugin instance cipher validate request failed, err: %v, rid: %s", err, cts.Kit.Rid)
+		return nil, errf.NewFromErr(errf.InvalidParameter, err)
+	}
+
+	fields, err := sanitizeIacPluginInstanceCipherFields(req.Fields)
+	if err != nil {
+		logs.Errorf("list iac plugin instance cipher validate fields failed, err: %v, rid: %s", err, cts.Kit.Rid)
+		return nil, err
+	}
+
+	opt := &types.ListOption{
+		Fields: fields,
+		Filter: req.Filter,
+		Page:   req.Page,
+	}
+	res, err := svc.dao.IacPluginInstance().List(cts.Kit, opt)
+	if err != nil {
+		logs.Errorf("list iac plugin instance cipher failed, err: %v, rid: %s", err, cts.Kit.Rid)
+		return nil, errf.NewFromErr(errf.Aborted, err)
+	}
+
+	if req.Page.Count {
+		return &dataplugin.IacPluginInstanceListResult{Count: res.Count}, nil
+	}
+
+	details := make([]coreplugin.IacPluginInstance, 0, len(res.Details))
+	for i := range res.Details {
+		inst, err := convertTableToPluginInstanceCipher(&res.Details[i])
+		if err != nil {
+			logs.Errorf("convert iac plugin instance cipher in list failed, id: %s, err: %v, rid: %s",
+				res.Details[i].ID, err, cts.Kit.Rid)
+			return nil, errf.NewFromErr(errf.Aborted, err)
+		}
+		details = append(details, *inst)
+	}
+
+	return &dataplugin.IacPluginInstanceListResult{Details: details}, nil
+}
+
+// iacPluginInstanceCipherFields 密文查询返回的列。secret_attrs 原样读出，不解密。
+var iacPluginInstanceCipherFields = []string{
+	"id", "plugin_name", "name", "attrs", "secret_attrs", "extension", "memo",
+	"creator", "reviser", "created_at", "updated_at",
+}
+
+// sanitizeIacPluginInstanceCipherFields 校验密文查询的列。
+// fields 为空时返回完整列；出现白名单之外的列时返回错误。
+func sanitizeIacPluginInstanceCipherFields(fields []string) ([]string, error) {
+	if len(fields) == 0 {
+		return append([]string(nil), iacPluginInstanceCipherFields...), nil
+	}
+
+	allowed := make(map[string]struct{}, len(iacPluginInstanceCipherFields))
+	for _, field := range iacPluginInstanceCipherFields {
+		allowed[field] = struct{}{}
+	}
+	seen := make(map[string]struct{}, len(fields))
+	result := make([]string, 0, len(fields))
+	for _, field := range fields {
+		if _, ok := allowed[field]; !ok {
+			return nil, errf.Newf(errf.InvalidParameter, "field %s is not allowed", field)
+		}
+		if _, ok := seen[field]; ok {
+			continue
+		}
+		seen[field] = struct{}{}
+		result = append(result, field)
+	}
+	return result, nil
+}
+
 func convertTableToIacPluginInstance(row *tableplugin.IacPluginInstanceTable,
 	cipher cryptography.Crypto) (*coreplugin.IacPluginInstance, error) {
 
@@ -281,6 +363,41 @@ func convertTableToIacPluginInstance(row *tableplugin.IacPluginInstanceTable,
 		return nil, fmt.Errorf("decrypt secret_attrs failed: %w", err)
 	}
 
+	ext, err := unmarshalJSONMap(row.Extension)
+	if err != nil {
+		return nil, fmt.Errorf("unmarshal extension failed: %w", err)
+	}
+
+	return &coreplugin.IacPluginInstance{
+		ID:          row.ID,
+		PluginName:  row.PluginName,
+		Name:        row.Name,
+		Attrs:       attrs,
+		SecretAttrs: secretAttrs,
+		Extension:   ext,
+		Memo:        row.Memo,
+		TenantID:    row.TenantID,
+		Revision: &core.Revision{
+			Creator:   row.Creator,
+			Reviser:   row.Reviser,
+			CreatedAt: row.CreatedAt.String(),
+			UpdatedAt: row.UpdatedAt.String(),
+		},
+	}, nil
+}
+
+func convertTableToPluginInstanceCipher(row *tableplugin.IacPluginInstanceTable) (
+	*coreplugin.IacPluginInstance, error) {
+
+	attrs, err := unmarshalJSONMap(row.Attrs)
+	if err != nil {
+		return nil, fmt.Errorf("unmarshal attrs failed: %w", err)
+	}
+	// secret_attrs 保持入库时的密文叶子值，只做 JSON 反序列化。
+	secretAttrs, err := unmarshalJSONMap(row.SecretAttrs)
+	if err != nil {
+		return nil, fmt.Errorf("unmarshal secret_attrs failed: %w", err)
+	}
 	ext, err := unmarshalJSONMap(row.Extension)
 	if err != nil {
 		return nil, fmt.Errorf("unmarshal extension failed: %w", err)

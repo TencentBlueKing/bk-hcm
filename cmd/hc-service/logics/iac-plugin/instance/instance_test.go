@@ -307,10 +307,16 @@ func TestSplitAndValidateAttributeNestedTypeAndCtyComposite(t *testing.T) {
 
 type mockDataServiceEnv struct {
 	pluginsEnabled bool
+	// plugins 非空时，/iac_plugins/list 直接返回该切片，用于模拟多版本与不同状态组合。
+	plugins        []coreplugin.IaCPlugin
 	instanceRecord *coreplugin.IacPluginInstance
 	lastCreateReq  *dataplugin.IacPluginInstanceBatchCreateReq
 	lastUpdateReq  *dataplugin.IacPluginInstanceBatchUpdateReq
 	deleted        bool
+	cipherListed   bool
+	secretListed   bool
+	// secretListNull 为 true 时，解密列表接口返回 data: null。
+	secretListNull bool
 }
 
 type fakeDiscovery struct{}
@@ -365,7 +371,9 @@ func newMockPluginInstanceLogic(t *testing.T, env *mockDataServiceEnv) *PluginIn
 		switch {
 		case strings.HasSuffix(path, "/iac_plugins/list"):
 			var details []coreplugin.IaCPlugin
-			if env.pluginsEnabled {
+			if env.plugins != nil {
+				details = env.plugins
+			} else if env.pluginsEnabled {
 				details = []coreplugin.IaCPlugin{{
 					ID:            "p-1",
 					PluginName:    "tencentcloud",
@@ -435,7 +443,32 @@ func newMockPluginInstanceLogic(t *testing.T, env *mockDataServiceEnv) *PluginIn
 			env.instanceRecord = nil
 			writeOKResp(w, nil)
 
+		case strings.HasSuffix(path, "/iac_plugin_instance/cipher/list"):
+			env.cipherListed = true
+			var details []coreplugin.IacPluginInstance
+			if env.instanceRecord != nil {
+				details = append(details, coreplugin.IacPluginInstance{
+					ID:          env.instanceRecord.ID,
+					PluginName:  env.instanceRecord.PluginName,
+					Name:        env.instanceRecord.Name,
+					Attrs:       env.instanceRecord.Attrs,
+					SecretAttrs: env.instanceRecord.SecretAttrs,
+					Extension:   env.instanceRecord.Extension,
+					Memo:        env.instanceRecord.Memo,
+					TenantID:    env.instanceRecord.TenantID,
+				})
+			}
+			writeOKResp(w, &dataplugin.IacPluginInstanceListResult{
+				Count:   uint64(len(details)),
+				Details: details,
+			})
+
 		case strings.HasSuffix(path, "/iac_plugin_instance/list"):
+			env.secretListed = true
+			if env.secretListNull {
+				writeOKResp(w, nil)
+				return
+			}
 			var details []coreplugin.IacPluginInstance
 			if env.instanceRecord != nil {
 				details = append(details, *env.instanceRecord)
@@ -453,7 +486,11 @@ func newMockPluginInstanceLogic(t *testing.T, env *mockDataServiceEnv) *PluginIn
 	}
 	dataCli := dataservice.NewClient(cap, "v1")
 	schemaMgr := schema.NewSchemaManager(dataCli, time.Minute)
-	return NewPluginInstanceManager(dataCli, schemaMgr)
+	mgr, err := NewPluginInstanceManager(dataCli, schemaMgr)
+	if err != nil {
+		t.Fatalf("new plugin instance manager failed: %v", err)
+	}
+	return mgr
 }
 
 func writeOKResp(w http.ResponseWriter, data any) {
@@ -465,20 +502,172 @@ func writeOKResp(w http.ResponseWriter, data any) {
 }
 
 func TestCreatePluginInstanceRejectDisabledPlugin(t *testing.T) {
-	env := &mockDataServiceEnv{pluginsEnabled: false}
+	t.Run("plugin not found", func(t *testing.T) {
+		env := &mockDataServiceEnv{pluginsEnabled: false}
+		logic := newMockPluginInstanceLogic(t, env)
+		kt := kit.New()
+
+		_, err := logic.CreatePluginInstance(kt, &hcplugin.PluginInstanceCreateReq{
+			PluginName: "tencentcloud",
+			Name:       "prod",
+			Properties: map[string]any{
+				"secret_id":  "AKID",
+				"secret_key": "SK",
+			},
+		})
+		if !errf.IsRecordNotFound(err) {
+			t.Fatalf("expected plugin not found error, got: %v", err)
+		}
+	})
+
+	t.Run("latest version disabled even if older version enabled", func(t *testing.T) {
+		env := &mockDataServiceEnv{
+			plugins: []coreplugin.IaCPlugin{
+				{
+					ID:            "p-1",
+					PluginName:    "tencentcloud",
+					PluginVersion: "1.81.5",
+					Protocol:      enumor.IaCPluginProtocolHTTP,
+					State:         enumor.IaCPluginStateEnabled,
+				},
+				{
+					ID:            "p-2",
+					PluginName:    "tencentcloud",
+					PluginVersion: "1.82.0",
+					Protocol:      enumor.IaCPluginProtocolHTTP,
+					State:         enumor.IaCPluginStateDisabled,
+				},
+			},
+		}
+		logic := newMockPluginInstanceLogic(t, env)
+		kt := kit.New()
+
+		_, err := logic.CreatePluginInstance(kt, &hcplugin.PluginInstanceCreateReq{
+			PluginName: "tencentcloud",
+			Name:       "prod",
+			Properties: map[string]any{
+				"secret_id":  "AKID",
+				"secret_key": "SK",
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "1.82.0 is in disabled state") {
+			t.Fatalf("expected latest version disabled error, got: %v", err)
+		}
+	})
+
+	t.Run("latest version failed even if older version enabled", func(t *testing.T) {
+		env := &mockDataServiceEnv{
+			plugins: []coreplugin.IaCPlugin{
+				{
+					ID:            "p-1",
+					PluginName:    "tencentcloud",
+					PluginVersion: "1.81.5",
+					Protocol:      enumor.IaCPluginProtocolHTTP,
+					State:         enumor.IaCPluginStateEnabled,
+				},
+				{
+					ID:            "p-2",
+					PluginName:    "tencentcloud",
+					PluginVersion: "1.82.0",
+					Protocol:      enumor.IaCPluginProtocolHTTP,
+					State:         enumor.IaCPluginStateFailed,
+				},
+			},
+		}
+		logic := newMockPluginInstanceLogic(t, env)
+		kt := kit.New()
+
+		_, err := logic.CreatePluginInstance(kt, &hcplugin.PluginInstanceCreateReq{
+			PluginName: "tencentcloud",
+			Name:       "prod",
+			Properties: map[string]any{
+				"secret_id":  "AKID",
+				"secret_key": "SK",
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "1.82.0 is in failed state") {
+			t.Fatalf("expected latest version failed error, got: %v", err)
+		}
+	})
+
+	t.Run("latest version enabled when older version disabled", func(t *testing.T) {
+		env := &mockDataServiceEnv{
+			plugins: []coreplugin.IaCPlugin{
+				{
+					ID:            "p-0",
+					PluginName:    "tencentcloud",
+					PluginVersion: "1.80.0",
+					Protocol:      enumor.IaCPluginProtocolHTTP,
+					State:         enumor.IaCPluginStateDisabled,
+				},
+				{
+					ID:            "p-1",
+					PluginName:    "tencentcloud",
+					PluginVersion: "1.81.5",
+					Protocol:      enumor.IaCPluginProtocolHTTP,
+					State:         enumor.IaCPluginStateEnabled,
+				},
+			},
+		}
+		logic := newMockPluginInstanceLogic(t, env)
+		kt := kit.New()
+
+		res, err := logic.CreatePluginInstance(kt, &hcplugin.PluginInstanceCreateReq{
+			PluginName: "tencentcloud",
+			Name:       "prod",
+			Properties: map[string]any{
+				"secret_id":  "AKID",
+				"secret_key": "SK",
+			},
+		})
+		if err != nil || res == nil || res.ID != "pi-001" {
+			t.Fatalf("expected create to succeed with latest enabled version, res=%+v, err=%v", res, err)
+		}
+	})
+}
+
+func TestUpdatePluginInstanceRejectsMissingInstance(t *testing.T) {
+	env := &mockDataServiceEnv{pluginsEnabled: true}
 	logic := newMockPluginInstanceLogic(t, env)
 	kt := kit.New()
 
-	_, err := logic.CreatePluginInstance(kt, &hcplugin.PluginInstanceCreateReq{
-		PluginName: "tencentcloud",
-		Name:       "prod",
+	memo := "memo"
+	err := logic.UpdatePluginInstance(kt, "pi-missing", &hcplugin.PluginInstanceUpdateReq{
+		Name: "renamed",
+		Memo: &memo,
+	})
+	if !errf.IsRecordNotFound(err) {
+		t.Fatalf("metadata update of missing instance: expected record not found, got: %v", err)
+	}
+	if env.lastUpdateReq != nil {
+		t.Fatalf("missing instance should not call batch update, got: %+v", env.lastUpdateReq)
+	}
+
+	err = logic.UpdatePluginInstance(kt, "pi-missing", &hcplugin.PluginInstanceUpdateReq{
 		Properties: map[string]any{
 			"secret_id":  "AKID",
 			"secret_key": "SK",
 		},
 	})
-	if err == nil || !strings.Contains(err.Error(), "state=enabled not found") {
-		t.Fatalf("expected active plugin not found error, got: %v", err)
+	if !errf.IsRecordNotFound(err) {
+		t.Fatalf("properties update of missing instance: expected record not found, got: %v", err)
+	}
+	if env.lastUpdateReq != nil {
+		t.Fatalf("missing instance should not call batch update, got: %+v", env.lastUpdateReq)
+	}
+}
+
+func TestListPluginInstanceAcceptsNullData(t *testing.T) {
+	env := &mockDataServiceEnv{pluginsEnabled: true, secretListNull: true}
+	logic := newMockPluginInstanceLogic(t, env)
+	kt := kit.New()
+
+	res, err := logic.ListPluginInstance(kt, &hcplugin.PluginInstanceListReq{})
+	if err != nil {
+		t.Fatalf("ListPluginInstance with null data failed: %v", err)
+	}
+	if res == nil || res.Count != 0 || len(res.Details) != 0 {
+		t.Fatalf("expected empty list result, got: %+v", res)
 	}
 }
 
@@ -547,7 +736,30 @@ func TestPluginInstanceCRUDFullOverwriteAndMetadataPartialUpdate(t *testing.T) {
 		t.Fatalf("unexpected instance state after full overwrite: %+v", gotAfterUpdate)
 	}
 
-	// 5. Delete instance
+	// 5. Cipher query does not call the decrypting list.
+	env.secretListed = false
+	cipher, err := logic.ListPluginInstanceCipher(kt, &hcplugin.PluginInstanceListReq{})
+	if err != nil {
+		t.Fatalf("ListPluginInstanceCipher failed: %v", err)
+	}
+	if !env.cipherListed || env.secretListed {
+		t.Fatalf("cipher list should not query decrypted instances, cipher=%v, secret=%v",
+			env.cipherListed, env.secretListed)
+	}
+	if len(cipher.Details) != 1 || cipher.Details[0].Name != "prod-gz-renamed" ||
+		cipher.Details[0].Properties["secret_key"] != "SK-2" {
+		t.Fatalf("unexpected cipher list result: %+v", cipher)
+	}
+	gotCipher, err := logic.GetPluginInstanceCipher(kt, "pi-001")
+	if err != nil {
+		t.Fatalf("GetPluginInstanceCipher failed: %v", err)
+	}
+	if gotCipher.ID != "pi-001" || gotCipher.Name != "prod-gz-renamed" ||
+		gotCipher.Properties["secret_key"] != "SK-2" || gotCipher.Properties["region"] != nil {
+		t.Fatalf("unexpected cipher get result: %+v", gotCipher)
+	}
+
+	// 6. Delete instance
 	if err := logic.DeletePluginInstance(kt, "pi-001"); err != nil || !env.deleted {
 		t.Fatalf("DeletePluginInstance failed: err=%v, deleted=%v", err, env.deleted)
 	}

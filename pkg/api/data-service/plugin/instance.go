@@ -141,10 +141,11 @@ func (req *IacPluginInstanceBatchDeleteReq) Validate() error {
 // IacPluginInstanceListReq 列表查询 iac_plugin_instance 请求。
 type IacPluginInstanceListReq = core.ListReq
 
-// IacPluginInstanceListResult iac_plugin_instance 列表结果数据。
+// IacPluginInstanceListResult iac_plugin_instance 列表结果。
+// secret_attrs 叶子值在解密列表接口中为明文，在密文列表接口中为入库密文。
 type IacPluginInstanceListResult = core.ListResultT[coreplugin.IacPluginInstance]
 
-// IacPluginInstanceListResp 列表查询 iac_plugin_instance 响应。
+// IacPluginInstanceListResp 列表查询 iac_plugin_instance 响应。解密列表与密文列表使用同一结构。
 type IacPluginInstanceListResp struct {
 	rest.BaseResp `json:",inline"`
 	Data          *IacPluginInstanceListResult `json:"data"`

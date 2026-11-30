@@ -25,4 +25,8 @@ const (
 	IaCPluginMessageMaxLen = 255
 	// IaCPluginSwitchLockLeaseSeconds 是 cloud-server 启停插件时的 etcd 锁租约时长（秒）。
 	IaCPluginSwitchLockLeaseSeconds int64 = 60
+	// IacPluginInstancePropertiesField 是插件实例合并后的配置字段名。
+	IacPluginInstancePropertiesField = "properties"
+	// IacPluginInstanceSecretAttrsField 是插件实例敏感属性列名。
+	IacPluginInstanceSecretAttrsField = "secret_attrs"
 )

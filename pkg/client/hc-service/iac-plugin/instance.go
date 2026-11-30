@@ -46,7 +46,7 @@ func (c *Client) DeleteInstance(kt *kit.Kit, id string) error {
 		c.client, rest.DELETE, kt, common.NoData, "/instance/%s", id)
 }
 
-// GetInstance 按 ID 获取单条插件实例详情。
+// GetInstance 按 ID 获取单条插件实例。properties 中的敏感字段保持密文。
 func (c *Client) GetInstance(kt *kit.Kit, id string) (*coreplugin.PluginInstance, error) {
 	return common.Request[common.Empty, coreplugin.PluginInstance](
 		c.client, rest.GET, kt, common.NoData, "/instance/%s", id)
