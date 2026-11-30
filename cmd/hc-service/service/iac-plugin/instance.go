@@ -46,11 +46,11 @@ type instanceService struct {
 }
 
 func (svc *instanceService) initPluginInstanceRoutes(h *rest.Handler) {
-	h.Add("CreatePluginInstance", http.MethodPost, "/plugin_instances/create", svc.CreatePluginInstance)
-	h.Add("UpdatePluginInstance", http.MethodPatch, "/plugin_instances/{id}", svc.UpdatePluginInstance)
-	h.Add("DeletePluginInstance", http.MethodDelete, "/plugin_instances/{id}", svc.DeletePluginInstance)
-	h.Add("GetPluginInstance", http.MethodGet, "/plugin_instances/{id}", svc.GetPluginInstance)
-	h.Add("ListPluginInstances", http.MethodPost, "/plugin_instances/list", svc.ListPluginInstances)
+	h.Add("CreatePluginInstance", http.MethodPost, "/iac_plugins/instance/create", svc.CreatePluginInstance)
+	h.Add("UpdatePluginInstance", http.MethodPatch, "/iac_plugins/instance/{id}", svc.UpdatePluginInstance)
+	h.Add("DeletePluginInstance", http.MethodDelete, "/iac_plugins/instance/{id}", svc.DeletePluginInstance)
+	h.Add("GetPluginInstance", http.MethodGet, "/iac_plugins/instance/{id}", svc.GetPluginInstance)
+	h.Add("ListPluginInstances", http.MethodPost, "/iac_plugins/instance/list", svc.ListPluginInstances)
 }
 
 // CreatePluginInstance 创建插件实例。

@@ -44,8 +44,6 @@ type Client struct {
 	Other  *other.Client
 	// IaCPlugin 与云厂商无关的 IaC 插件接口。
 	IaCPlugin *iacplugin.Client
-	// PluginInstance 插件实例接口，路由挂在 /hc/plugin_instances。
-	PluginInstance *iacplugin.PluginInstanceClient
 }
 
 // NewClient create a new hc-service api client.
@@ -71,9 +69,6 @@ func NewClient(c *client.Capability, version string) *Client {
 		),
 		Other: other.NewClient(
 			rest.NewClient(c, fmt.Sprintf("%s/%s", prefixPath, enumor.Other)),
-		),
-		PluginInstance: iacplugin.NewPluginInstanceClient(
-			rest.NewClient(c, fmt.Sprintf("/api/%s/hc", version)),
 		),
 	}
 }

@@ -28,48 +28,32 @@ import (
 	"hcm/pkg/rest"
 )
 
-// PluginInstanceClient hc-service plugin_instance API 客户端。
-type PluginInstanceClient struct {
-	client rest.ClientInterface
-}
-
-// NewPluginInstanceClient 创建 PluginInstanceClient。
-func NewPluginInstanceClient(client rest.ClientInterface) *PluginInstanceClient {
-	return &PluginInstanceClient{
-		client: client,
-	}
-}
-
-// Create 创建插件实例。
-func (c *PluginInstanceClient) Create(kt *kit.Kit, req *proto.PluginInstanceCreateReq) (
-	*core.CreateResult, error) {
-
+// CreateInstance 创建插件实例。
+func (c *Client) CreateInstance(kt *kit.Kit, req *proto.PluginInstanceCreateReq) (*core.CreateResult, error) {
 	return common.Request[proto.PluginInstanceCreateReq, core.CreateResult](
-		c.client, rest.POST, kt, req, "/plugin_instances/create")
+		c.client, rest.POST, kt, req, "/instance/create")
 }
 
-// Update 按 ID 更新插件实例。
-func (c *PluginInstanceClient) Update(kt *kit.Kit, id string, req *proto.PluginInstanceUpdateReq) error {
+// UpdateInstance 按 ID 更新插件实例。
+func (c *Client) UpdateInstance(kt *kit.Kit, id string, req *proto.PluginInstanceUpdateReq) error {
 	return common.RequestNoResp[proto.PluginInstanceUpdateReq](
-		c.client, rest.PATCH, kt, req, "/plugin_instances/%s", id)
+		c.client, rest.PATCH, kt, req, "/instance/%s", id)
 }
 
-// Delete 按 ID 删除插件实例。
-func (c *PluginInstanceClient) Delete(kt *kit.Kit, id string) error {
+// DeleteInstance 按 ID 删除插件实例。
+func (c *Client) DeleteInstance(kt *kit.Kit, id string) error {
 	return common.RequestNoResp[common.Empty](
-		c.client, rest.DELETE, kt, common.NoData, "/plugin_instances/%s", id)
+		c.client, rest.DELETE, kt, common.NoData, "/instance/%s", id)
 }
 
-// Get 按 ID 获取单条插件实例详情。
-func (c *PluginInstanceClient) Get(kt *kit.Kit, id string) (*coreplugin.PluginInstance, error) {
+// GetInstance 按 ID 获取单条插件实例详情。
+func (c *Client) GetInstance(kt *kit.Kit, id string) (*coreplugin.PluginInstance, error) {
 	return common.Request[common.Empty, coreplugin.PluginInstance](
-		c.client, rest.GET, kt, common.NoData, "/plugin_instances/%s", id)
+		c.client, rest.GET, kt, common.NoData, "/instance/%s", id)
 }
 
-// List 列表查询插件实例。
-func (c *PluginInstanceClient) List(kt *kit.Kit, req *proto.PluginInstanceListReq) (
-	*proto.PluginInstanceListResult, error) {
-
+// ListInstance 列表查询插件实例。
+func (c *Client) ListInstance(kt *kit.Kit, req *proto.PluginInstanceListReq) (*proto.PluginInstanceListResult, error) {
 	return common.Request[proto.PluginInstanceListReq, proto.PluginInstanceListResult](
-		c.client, rest.POST, kt, req, "/plugin_instances/list")
+		c.client, rest.POST, kt, req, "/instance/list")
 }
