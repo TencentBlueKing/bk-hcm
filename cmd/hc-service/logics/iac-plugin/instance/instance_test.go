@@ -365,123 +365,13 @@ func newMockPluginInstanceLogic(t *testing.T, env *mockDataServiceEnv) *PluginIn
 		t.Fatalf("marshal schema detail failed: %v", err)
 	}
 
-	handler := func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		path := r.URL.Path
-		switch {
-		case strings.HasSuffix(path, "/iac_plugins/list"):
-			var details []coreplugin.IaCPlugin
-			if env.plugins != nil {
-				details = env.plugins
-			} else if env.pluginsEnabled {
-				details = []coreplugin.IaCPlugin{{
-					ID:            "p-1",
-					PluginName:    "tencentcloud",
-					PluginVersion: "1.81.5",
-					Protocol:      enumor.IaCPluginProtocolHTTP,
-					State:         enumor.IaCPluginStateEnabled,
-				}}
-			}
-			writeOKResp(w, &dataplugin.IaCPluginListResult{Details: details})
-
-		case strings.HasSuffix(path, "/iac_plugin_schema/list"):
-			writeOKResp(w, &dataplugin.IacPluginSchemaListResult{
-				Details: []tableplugin.IacPluginSchemaTable{{
-					ID:            "ps-1",
-					PluginName:    "tencentcloud",
-					PluginVersion: "1.81.5",
-					SchemaHash:    schemaHash,
-					SchemaDetail:  tabletypes.JsonField(schemaDetailBytes),
-				}},
-			})
-
-		case strings.HasSuffix(path, "/iac_plugin_instance/batch/create"):
-			req := new(dataplugin.IacPluginInstanceBatchCreateReq)
-			_ = json.NewDecoder(r.Body).Decode(req)
-			env.lastCreateReq = req
-			if len(req.Items) > 0 {
-				item := req.Items[0]
-				env.instanceRecord = &coreplugin.IacPluginInstance{
-					ID:          "pi-001",
-					PluginName:  item.PluginName,
-					Name:        item.Name,
-					Attrs:       item.Attrs,
-					SecretAttrs: item.SecretAttrs,
-					Extension:   item.Extension,
-					Memo:        item.Memo,
-					TenantID:    "default",
-				}
-			}
-			writeOKResp(w, &core.BatchCreateResult{IDs: []string{"pi-001"}})
-
-		case strings.HasSuffix(path, "/iac_plugin_instance/batch/update"):
-			req := new(dataplugin.IacPluginInstanceBatchUpdateReq)
-			_ = json.NewDecoder(r.Body).Decode(req)
-			env.lastUpdateReq = req
-			if env.instanceRecord != nil && len(req.Items) > 0 {
-				item := req.Items[0]
-				if len(item.Name) > 0 {
-					env.instanceRecord.Name = item.Name
-				}
-				if item.Memo != nil {
-					env.instanceRecord.Memo = item.Memo
-				}
-				if item.Attrs != nil {
-					env.instanceRecord.Attrs = item.Attrs
-				}
-				if item.SecretAttrs != nil {
-					env.instanceRecord.SecretAttrs = item.SecretAttrs
-				}
-				if item.Extension != nil {
-					env.instanceRecord.Extension = item.Extension
-				}
-			}
-			writeOKResp(w, nil)
-
-		case strings.HasSuffix(path, "/iac_plugin_instance/batch"):
-			env.deleted = true
-			env.instanceRecord = nil
-			writeOKResp(w, nil)
-
-		case strings.HasSuffix(path, "/iac_plugin_instance/cipher/list"):
-			env.cipherListed = true
-			var details []coreplugin.IacPluginInstance
-			if env.instanceRecord != nil {
-				details = append(details, coreplugin.IacPluginInstance{
-					ID:          env.instanceRecord.ID,
-					PluginName:  env.instanceRecord.PluginName,
-					Name:        env.instanceRecord.Name,
-					Attrs:       env.instanceRecord.Attrs,
-					SecretAttrs: env.instanceRecord.SecretAttrs,
-					Extension:   env.instanceRecord.Extension,
-					Memo:        env.instanceRecord.Memo,
-					TenantID:    env.instanceRecord.TenantID,
-				})
-			}
-			writeOKResp(w, &dataplugin.IacPluginInstanceListResult{
-				Count:   uint64(len(details)),
-				Details: details,
-			})
-
-		case strings.HasSuffix(path, "/iac_plugin_instance/list"):
-			env.secretListed = true
-			if env.secretListNull {
-				writeOKResp(w, nil)
-				return
-			}
-			var details []coreplugin.IacPluginInstance
-			if env.instanceRecord != nil {
-				details = append(details, *env.instanceRecord)
-			}
-			writeOKResp(w, &dataplugin.IacPluginInstanceListResult{
-				Count:   uint64(len(details)),
-				Details: details,
-			})
-		}
+	handler := &mockDataServiceHandler{
+		env:               env,
+		schemaHash:        schemaHash,
+		schemaDetailBytes: schemaDetailBytes,
 	}
-
 	cap := &restcli.Capability{
-		Client:   &inMemoryHTTPClient{handler: handler},
+		Client:   &inMemoryHTTPClient{handler: handler.serveHTTP},
 		Discover: fakeDiscovery{},
 	}
 	dataCli := dataservice.NewClient(cap, "v1")
@@ -498,6 +388,166 @@ func writeOKResp(w http.ResponseWriter, data any) {
 		"code":    errf.OK,
 		"message": "",
 		"data":    data,
+	})
+}
+
+// mockDataServiceHandler 在内存中模拟 data-service 的插件、Schema 与实例接口。
+type mockDataServiceHandler struct {
+	env *mockDataServiceEnv
+	// schemaHash 是测试 Schema 的规范哈希。
+	schemaHash string
+	// schemaDetailBytes 是测试 SchemaDetail 的 JSON。
+	schemaDetailBytes []byte
+}
+
+// serveHTTP 按请求路径分发到对应的内存数据接口。未注册路径不写响应体。
+func (h *mockDataServiceHandler) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	switch path := r.URL.Path; {
+	case strings.HasSuffix(path, "/iac_plugins/list"):
+		h.listPlugins(w)
+	case strings.HasSuffix(path, "/iac_plugin_schema/list"):
+		h.listPluginSchemas(w)
+	case strings.HasSuffix(path, "/iac_plugin_instance/batch/create"):
+		h.createPluginInstances(w, r)
+	case strings.HasSuffix(path, "/iac_plugin_instance/batch/update"):
+		h.updatePluginInstances(w, r)
+	case strings.HasSuffix(path, "/iac_plugin_instance/batch"):
+		h.deletePluginInstances(w)
+	case strings.HasSuffix(path, "/iac_plugin_instance/cipher/list"):
+		h.listPluginInstanceCiphers(w)
+	case strings.HasSuffix(path, "/iac_plugin_instance/list"):
+		h.listPluginInstances(w)
+	default:
+		return
+	}
+}
+
+// listPlugins 返回调用方预置的插件列表；未预置时，pluginsEnabled 为 true 则返回一个已启用插件。
+func (h *mockDataServiceHandler) listPlugins(w http.ResponseWriter) {
+	var details []coreplugin.IaCPlugin
+	if h.env.plugins != nil {
+		details = h.env.plugins
+	} else if h.env.pluginsEnabled {
+		details = []coreplugin.IaCPlugin{{
+			ID:            "p-1",
+			PluginName:    "tencentcloud",
+			PluginVersion: "1.81.5",
+			Protocol:      enumor.IaCPluginProtocolHTTP,
+			State:         enumor.IaCPluginStateEnabled,
+		}}
+	}
+	writeOKResp(w, &dataplugin.IaCPluginListResult{Details: details})
+}
+
+// listPluginSchemas 返回与测试 Schema 哈希对应的一条 Schema 记录。
+func (h *mockDataServiceHandler) listPluginSchemas(w http.ResponseWriter) {
+	writeOKResp(w, &dataplugin.IacPluginSchemaListResult{
+		Details: []tableplugin.IacPluginSchemaTable{{
+			ID:            "ps-1",
+			PluginName:    "tencentcloud",
+			PluginVersion: "1.81.5",
+			SchemaHash:    h.schemaHash,
+			SchemaDetail:  tabletypes.JsonField(h.schemaDetailBytes),
+		}},
+	})
+}
+
+// createPluginInstances 记录创建请求，并在有条目时写入固定 ID 的内存实例。
+func (h *mockDataServiceHandler) createPluginInstances(w http.ResponseWriter, r *http.Request) {
+	req := new(dataplugin.IacPluginInstanceBatchCreateReq)
+	_ = json.NewDecoder(r.Body).Decode(req)
+	h.env.lastCreateReq = req
+	if len(req.Items) > 0 {
+		item := req.Items[0]
+		h.env.instanceRecord = &coreplugin.IacPluginInstance{
+			ID:          "pi-001",
+			PluginName:  item.PluginName,
+			Name:        item.Name,
+			Attrs:       item.Attrs,
+			SecretAttrs: item.SecretAttrs,
+			Extension:   item.Extension,
+			Memo:        item.Memo,
+			TenantID:    "default",
+		}
+	}
+	writeOKResp(w, &core.BatchCreateResult{IDs: []string{"pi-001"}})
+}
+
+// updatePluginInstances 记录更新请求，并按非空字段覆盖内存实例，空字段保持原值。
+func (h *mockDataServiceHandler) updatePluginInstances(w http.ResponseWriter, r *http.Request) {
+	req := new(dataplugin.IacPluginInstanceBatchUpdateReq)
+	_ = json.NewDecoder(r.Body).Decode(req)
+	h.env.lastUpdateReq = req
+	if h.env.instanceRecord != nil && len(req.Items) > 0 {
+		h.applyInstanceUpdate(req.Items[0])
+	}
+	writeOKResp(w, nil)
+}
+
+// applyInstanceUpdate 只覆盖请求中显式给出的名称、备注、属性与扩展字段。
+func (h *mockDataServiceHandler) applyInstanceUpdate(item dataplugin.IacPluginInstanceUpdateField) {
+	if len(item.Name) > 0 {
+		h.env.instanceRecord.Name = item.Name
+	}
+	if item.Memo != nil {
+		h.env.instanceRecord.Memo = item.Memo
+	}
+	if item.Attrs != nil {
+		h.env.instanceRecord.Attrs = item.Attrs
+	}
+	if item.SecretAttrs != nil {
+		h.env.instanceRecord.SecretAttrs = item.SecretAttrs
+	}
+	if item.Extension != nil {
+		h.env.instanceRecord.Extension = item.Extension
+	}
+}
+
+// deletePluginInstances 标记实例已删除并清空内存记录。
+func (h *mockDataServiceHandler) deletePluginInstances(w http.ResponseWriter) {
+	h.env.deleted = true
+	h.env.instanceRecord = nil
+	writeOKResp(w, nil)
+}
+
+// listPluginInstanceCiphers 返回未解密的实例副本，且不包含修订信息。
+func (h *mockDataServiceHandler) listPluginInstanceCiphers(w http.ResponseWriter) {
+	h.env.cipherListed = true
+	var details []coreplugin.IacPluginInstance
+	if h.env.instanceRecord != nil {
+		record := h.env.instanceRecord
+		details = append(details, coreplugin.IacPluginInstance{
+			ID:          record.ID,
+			PluginName:  record.PluginName,
+			Name:        record.Name,
+			Attrs:       record.Attrs,
+			SecretAttrs: record.SecretAttrs,
+			Extension:   record.Extension,
+			Memo:        record.Memo,
+			TenantID:    record.TenantID,
+		})
+	}
+	writeOKResp(w, &dataplugin.IacPluginInstanceListResult{
+		Count:   uint64(len(details)),
+		Details: details,
+	})
+}
+
+// listPluginInstances 返回解密后的实例列表。secretListNull 为 true 时 data 为 null。
+func (h *mockDataServiceHandler) listPluginInstances(w http.ResponseWriter) {
+	h.env.secretListed = true
+	if h.env.secretListNull {
+		writeOKResp(w, nil)
+		return
+	}
+	var details []coreplugin.IacPluginInstance
+	if h.env.instanceRecord != nil {
+		details = append(details, *h.env.instanceRecord)
+	}
+	writeOKResp(w, &dataplugin.IacPluginInstanceListResult{
+		Count:   uint64(len(details)),
+		Details: details,
 	})
 }
 
@@ -676,7 +726,16 @@ func TestPluginInstanceCRUDFullOverwriteAndMetadataPartialUpdate(t *testing.T) {
 	logic := newMockPluginInstanceLogic(t, env)
 	kt := kit.New()
 
-	// 1. Create instance
+	assertInstanceCreated(t, logic, kt)
+	assertInstancePropertiesMerged(t, logic, kt)
+	assertMetadataUpdateOmitsAttrs(t, logic, env, kt)
+	assertPropertiesFullOverwrite(t, logic, kt)
+	assertCipherQuerySkipsDecrypt(t, logic, env, kt)
+	assertInstanceDeleted(t, logic, env, kt)
+}
+
+// assertInstanceCreated 创建带敏感与非敏感属性的插件实例。
+func assertInstanceCreated(t *testing.T, logic *PluginInstanceManager, kt *kit.Kit) {
 	createRes, err := logic.CreatePluginInstance(kt, &hcplugin.PluginInstanceCreateReq{
 		PluginName: "tencentcloud",
 		Name:       "prod-gz",
@@ -690,8 +749,10 @@ func TestPluginInstanceCRUDFullOverwriteAndMetadataPartialUpdate(t *testing.T) {
 	if err != nil || createRes.ID != "pi-001" {
 		t.Fatalf("CreatePluginInstance failed: res=%+v, err=%v", createRes, err)
 	}
+}
 
-	// 2. Get instance -> properties merged
+// assertInstancePropertiesMerged 校验读取时 attrs 与 secretAttrs 合并为完整 properties。
+func assertInstancePropertiesMerged(t *testing.T, logic *PluginInstanceManager, kt *kit.Kit) {
 	got, err := logic.GetPluginInstance(kt, "pi-001")
 	if err != nil {
 		t.Fatalf("GetPluginInstance failed: %v", err)
@@ -701,8 +762,10 @@ func TestPluginInstanceCRUDFullOverwriteAndMetadataPartialUpdate(t *testing.T) {
 		got.Properties["region"] != "ap-guangzhou" {
 		t.Fatalf("unexpected merged properties on Get: %#v", got.Properties)
 	}
+}
 
-	// 3. Partial metadata update (Properties == nil) -> does not overwrite attrs/secret_attrs
+// assertMetadataUpdateOmitsAttrs 校验仅更新名称与备注时不提交 attrs 与 secretAttrs。
+func assertMetadataUpdateOmitsAttrs(t *testing.T, logic *PluginInstanceManager, env *mockDataServiceEnv, kt *kit.Kit) {
 	newMemo := "updated-memo"
 	if err := logic.UpdatePluginInstance(kt, "pi-001", &hcplugin.PluginInstanceUpdateReq{
 		Name: "prod-gz-renamed",
@@ -715,8 +778,10 @@ func TestPluginInstanceCRUDFullOverwriteAndMetadataPartialUpdate(t *testing.T) {
 		env.lastUpdateReq.Items[0].SecretAttrs != nil {
 		t.Fatalf("metadata-only update should not send attrs/secret_attrs, got: %+v", env.lastUpdateReq)
 	}
+}
 
-	// 4. Full overwrite of properties (region omitted) -> region is removed from attrs
+// assertPropertiesFullOverwrite 校验属性全量覆盖时，请求中省略的 region 会从结果中移除。
+func assertPropertiesFullOverwrite(t *testing.T, logic *PluginInstanceManager, kt *kit.Kit) {
 	if err := logic.UpdatePluginInstance(kt, "pi-001", &hcplugin.PluginInstanceUpdateReq{
 		Properties: map[string]any{
 			"secret_id":  "AKID-2",
@@ -735,8 +800,10 @@ func TestPluginInstanceCRUDFullOverwriteAndMetadataPartialUpdate(t *testing.T) {
 	if gotAfterUpdate.Properties["secret_key"] != "SK-2" || gotAfterUpdate.Name != "prod-gz-renamed" {
 		t.Fatalf("unexpected instance state after full overwrite: %+v", gotAfterUpdate)
 	}
+}
 
-	// 5. Cipher query does not call the decrypting list.
+// assertCipherQuerySkipsDecrypt 校验密文列表与单条查询不走解密列表，且返回覆盖后的密文属性。
+func assertCipherQuerySkipsDecrypt(t *testing.T, logic *PluginInstanceManager, env *mockDataServiceEnv, kt *kit.Kit) {
 	env.secretListed = false
 	cipher, err := logic.ListPluginInstanceCipher(kt, &hcplugin.PluginInstanceListReq{})
 	if err != nil {
@@ -750,6 +817,7 @@ func TestPluginInstanceCRUDFullOverwriteAndMetadataPartialUpdate(t *testing.T) {
 		cipher.Details[0].Properties["secret_key"] != "SK-2" {
 		t.Fatalf("unexpected cipher list result: %+v", cipher)
 	}
+
 	gotCipher, err := logic.GetPluginInstanceCipher(kt, "pi-001")
 	if err != nil {
 		t.Fatalf("GetPluginInstanceCipher failed: %v", err)
@@ -758,8 +826,10 @@ func TestPluginInstanceCRUDFullOverwriteAndMetadataPartialUpdate(t *testing.T) {
 		gotCipher.Properties["secret_key"] != "SK-2" || gotCipher.Properties["region"] != nil {
 		t.Fatalf("unexpected cipher get result: %+v", gotCipher)
 	}
+}
 
-	// 6. Delete instance
+// assertInstanceDeleted 删除插件实例并确认删除请求已发出。
+func assertInstanceDeleted(t *testing.T, logic *PluginInstanceManager, env *mockDataServiceEnv, kt *kit.Kit) {
 	if err := logic.DeletePluginInstance(kt, "pi-001"); err != nil || !env.deleted {
 		t.Fatalf("DeletePluginInstance failed: err=%v, deleted=%v", err, env.deleted)
 	}

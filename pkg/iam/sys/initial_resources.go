@@ -28,6 +28,7 @@ var ResourceTypeIDMap = map[client.TypeID]string{
 	CloudSelectionScheme: "方案",
 	MainAccount:          "二级账号",
 	BillCloudVendor:      "账单云厂商",
+	IaCPluginInstance:    "插件实例",
 }
 
 // GenerateStaticResourceTypes generate all the static resource types to register to IAM.
@@ -36,6 +37,7 @@ func GenerateStaticResourceTypes() []client.ResourceType {
 
 	// add account resources
 	resourceTypeList = append(resourceTypeList, genAccountResources()...)
+	resourceTypeList = append(resourceTypeList, genIaCPluginInstanceResources()...)
 	return resourceTypeList
 }
 
@@ -95,6 +97,26 @@ func genAccountResources() []client.ResourceType {
 			Parents: []client.Parent{{
 				SystemID:   SystemIDHCM,
 				ResourceID: BillCloudVendor,
+			}},
+			ProviderConfig: client.ResourceConfig{
+				Path: "/api/v1/auth/iam/find/resource",
+			},
+			Version: 1,
+		},
+	}
+}
+
+func genIaCPluginInstanceResources() []client.ResourceType {
+	return []client.ResourceType{
+		{
+			ID:            IaCPluginInstance,
+			Name:          ResourceTypeIDMap[IaCPluginInstance],
+			NameEn:        "IaC Plugin Instance",
+			Description:   "插件实例",
+			DescriptionEn: "iac plugin instance",
+			Parents: []client.Parent{{
+				SystemID:   SystemIDHCM,
+				ResourceID: IaCPluginInstance,
 			}},
 			ProviderConfig: client.ResourceConfig{
 				Path: "/api/v1/auth/iam/find/resource",

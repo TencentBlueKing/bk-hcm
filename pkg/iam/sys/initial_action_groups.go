@@ -162,6 +162,16 @@ func genResourceAccessActionGroups() client.ActionGroup {
 				},
 			},
 			{
+				Name:   "插件实例",
+				NameEn: "IaC Plugin Instance",
+				Actions: []client.ActionWithID{
+					{ID: IaCPluginInstanceFind},
+					{ID: IaCPluginInstanceCreate},
+					{ID: IaCPluginInstanceEdit},
+					{ID: IaCPluginInstanceDelete},
+				},
+			},
+			{
 				Name:   "IaaS资源",
 				NameEn: "IaaS Resource Management",
 				Actions: []client.ActionWithID{

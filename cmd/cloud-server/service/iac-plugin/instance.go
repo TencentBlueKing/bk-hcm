@@ -20,6 +20,7 @@
 package iacplugin
 
 import (
+	coreplugin "hcm/pkg/api/core/plugin"
 	hciac "hcm/pkg/api/hc-service/iac-plugin"
 	"hcm/pkg/criteria/errf"
 	"hcm/pkg/iam/meta"
@@ -28,13 +29,8 @@ import (
 	"hcm/pkg/rest"
 )
 
-// CreateBizIaCPluginInstance 创建插件实例。
-func (s *svc) CreateBizIaCPluginInstance(cts *rest.Contexts) (interface{}, error) {
-	bizID, err := parseBizID(cts)
-	if err != nil {
-		return nil, err
-	}
-
+// CreateIaCPluginInstance 创建插件实例。创建权限不绑定具体实例。
+func (s *svc) CreateIaCPluginInstance(cts *rest.Contexts) (interface{}, error) {
 	req := new(hciac.PluginInstanceCreateReq)
 	if err := cts.DecodeInto(req); err != nil {
 		logs.Errorf("decode create iac plugin instance request failed, err: %v, rid: %s", err, cts.Kit.Rid)
@@ -44,8 +40,7 @@ func (s *svc) CreateBizIaCPluginInstance(cts *rest.Contexts) (interface{}, error
 		return nil, errf.NewFromErr(errf.InvalidParameter, err)
 	}
 
-	// TODO: 暂时用业务访问，待权限点梳理确定后修改。
-	if err := s.authorizeBizAccess(cts.Kit, bizID); err != nil {
+	if err := s.authorizeIaCPluginInstance(cts.Kit, meta.Create, ""); err != nil {
 		return nil, err
 	}
 
@@ -56,16 +51,22 @@ func (s *svc) CreateBizIaCPluginInstance(cts *rest.Contexts) (interface{}, error
 		return nil, err
 	}
 
-	return result, nil
-}
-
-// UpdateBizIaCPluginInstance 更新插件实例。
-func (s *svc) UpdateBizIaCPluginInstance(cts *rest.Contexts) (interface{}, error) {
-	bizID, err := parseBizID(cts)
-	if err != nil {
+	regReq := &meta.RegisterResCreatorActionInst{
+		Type: meta.IaCPluginInstance.String(),
+		ID:   result.ID,
+		Name: req.Name,
+	}
+	if err := s.authorizer.RegisterResourceCreatorAction(cts.Kit, regReq); err != nil {
+		logs.Errorf("register iac plugin instance creator action failed, id: %s, err: %v, rid: %s",
+			result.ID, err, cts.Kit.Rid)
 		return nil, err
 	}
 
+	return result, nil
+}
+
+// UpdateIaCPluginInstance 更新插件实例。
+func (s *svc) UpdateIaCPluginInstance(cts *rest.Contexts) (interface{}, error) {
 	id, err := parseInstanceID(cts)
 	if err != nil {
 		return nil, err
@@ -81,8 +82,7 @@ func (s *svc) UpdateBizIaCPluginInstance(cts *rest.Contexts) (interface{}, error
 		return nil, errf.NewFromErr(errf.InvalidParameter, err)
 	}
 
-	// TODO: 暂时用业务访问，待权限点梳理确定后修改。
-	if err := s.authorizeBizAccess(cts.Kit, bizID); err != nil {
+	if err := s.authorizeIaCPluginInstance(cts.Kit, meta.Update, id); err != nil {
 		return nil, err
 	}
 
@@ -94,20 +94,14 @@ func (s *svc) UpdateBizIaCPluginInstance(cts *rest.Contexts) (interface{}, error
 	return nil, nil
 }
 
-// DeleteBizIaCPluginInstance 删除插件实例。
-func (s *svc) DeleteBizIaCPluginInstance(cts *rest.Contexts) (interface{}, error) {
-	bizID, err := parseBizID(cts)
-	if err != nil {
-		return nil, err
-	}
-
+// DeleteIaCPluginInstance 删除插件实例。
+func (s *svc) DeleteIaCPluginInstance(cts *rest.Contexts) (interface{}, error) {
 	id, err := parseInstanceID(cts)
 	if err != nil {
 		return nil, err
 	}
 
-	// TODO: 暂时用业务访问，待权限点梳理确定后修改。
-	if err := s.authorizeBizAccess(cts.Kit, bizID); err != nil {
+	if err := s.authorizeIaCPluginInstance(cts.Kit, meta.Delete, id); err != nil {
 		return nil, err
 	}
 
@@ -119,20 +113,14 @@ func (s *svc) DeleteBizIaCPluginInstance(cts *rest.Contexts) (interface{}, error
 	return nil, nil
 }
 
-// GetBizIaCPluginInstance 获取单条插件实例详情。
-func (s *svc) GetBizIaCPluginInstance(cts *rest.Contexts) (interface{}, error) {
-	bizID, err := parseBizID(cts)
-	if err != nil {
-		return nil, err
-	}
-
+// GetIaCPluginInstance 获取单条插件实例详情。
+func (s *svc) GetIaCPluginInstance(cts *rest.Contexts) (interface{}, error) {
 	id, err := parseInstanceID(cts)
 	if err != nil {
 		return nil, err
 	}
 
-	// TODO: 暂时用业务访问，待权限点梳理确定后修改。
-	if err := s.authorizeBizAccess(cts.Kit, bizID); err != nil {
+	if err := s.authorizeIaCPluginInstance(cts.Kit, meta.Find, id); err != nil {
 		return nil, err
 	}
 
@@ -145,13 +133,8 @@ func (s *svc) GetBizIaCPluginInstance(cts *rest.Contexts) (interface{}, error) {
 	return result, nil
 }
 
-// ListBizIaCPluginInstance 列表查询插件实例。
-func (s *svc) ListBizIaCPluginInstance(cts *rest.Contexts) (interface{}, error) {
-	bizID, err := parseBizID(cts)
-	if err != nil {
-		return nil, err
-	}
-
+// ListIaCPluginInstance 列表查询插件实例，只返回调用方有查看权限的实例。
+func (s *svc) ListIaCPluginInstance(cts *rest.Contexts) (interface{}, error) {
 	req := new(hciac.PluginInstanceListReq)
 	if err := cts.DecodeInto(req); err != nil {
 		logs.Errorf("decode list iac plugin instance request failed, err: %v, rid: %s", err, cts.Kit.Rid)
@@ -161,10 +144,16 @@ func (s *svc) ListBizIaCPluginInstance(cts *rest.Contexts) (interface{}, error) 
 		return nil, errf.NewFromErr(errf.InvalidParameter, err)
 	}
 
-	// TODO: 暂时用业务访问，待权限点梳理确定后修改。
-	if err := s.authorizeBizAccess(cts.Kit, bizID); err != nil {
+	authInput := &meta.ListAuthResInput{Type: meta.IaCPluginInstance, Action: meta.Find}
+	expr, noPerm, err := s.authorizer.ListAuthInstWithFilter(cts.Kit, authInput, req.Filter, "id")
+	if err != nil {
+		logs.Errorf("list authorized iac plugin instance failed, err: %v, rid: %s", err, cts.Kit.Rid)
 		return nil, err
 	}
+	if noPerm {
+		return &hciac.PluginInstanceListResult{Details: make([]coreplugin.PluginInstance, 0)}, nil
+	}
+	req.Filter = expr
 
 	result, err := s.client.HCService().IaCPlugin.ListInstance(cts.Kit, req)
 	if err != nil {
@@ -173,18 +162,6 @@ func (s *svc) ListBizIaCPluginInstance(cts *rest.Contexts) (interface{}, error) 
 	}
 
 	return result, nil
-}
-
-func parseBizID(cts *rest.Contexts) (int64, error) {
-	bizID, err := cts.PathParameter("bk_biz_id").Int64()
-	if err != nil {
-		return 0, errf.NewFromErr(errf.InvalidParameter, err)
-	}
-	if bizID <= 0 {
-		return 0, errf.New(errf.InvalidParameter, "bk_biz_id is invalid")
-	}
-
-	return bizID, nil
 }
 
 func parseInstanceID(cts *rest.Contexts) (string, error) {
@@ -196,15 +173,18 @@ func parseInstanceID(cts *rest.Contexts) (string, error) {
 	return id, nil
 }
 
-// authorizeBizAccess 校验调用方对路径中业务的访问权限。
-// TODO: 暂时用业务访问，待权限点梳理确定后修改。
-func (s *svc) authorizeBizAccess(kt *kit.Kit, bizID int64) error {
+// authorizeIaCPluginInstance 校验插件实例权限。id 为空时表示动作不绑定实例。
+func (s *svc) authorizeIaCPluginInstance(kt *kit.Kit, action meta.Action, id string) error {
 	authRes := meta.ResourceAttribute{
-		Basic: &meta.Basic{Type: meta.Biz, Action: meta.Access},
-		BizID: bizID,
+		Basic: &meta.Basic{
+			Type:       meta.IaCPluginInstance,
+			Action:     action,
+			ResourceID: id,
+		},
 	}
 	if err := s.authorizer.AuthorizeWithPerm(kt, authRes); err != nil {
-		logs.Errorf("authorize biz access failed, bk_biz_id: %d, err: %v, rid: %s", bizID, err, kt.Rid)
+		logs.Errorf("authorize iac plugin instance failed, action: %s, id: %s, err: %v, rid: %s",
+			action, id, err, kt.Rid)
 		return err
 	}
 

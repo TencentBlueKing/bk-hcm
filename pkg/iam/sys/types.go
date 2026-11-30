@@ -52,6 +52,8 @@ const (
 	MainAccount client.TypeID = "main_account"
 	// BillCloudVendor defines cloud vendor resource type to register iam.
 	BillCloudVendor client.TypeID = "bill_cloud_vendor"
+	// IaCPluginInstance 插件实例资源类型。
+	IaCPluginInstance client.TypeID = "iac_plugin_instance"
 )
 
 const (
@@ -65,6 +67,8 @@ const (
 	MainAccountSelection client.InstanceSelectionID = "main_account"
 	// BillCloudVendorSelection is cloud vendor instance selection id to register iam.
 	BillCloudVendorSelection client.InstanceSelectionID = "bill_cloud_vendor"
+	// IaCPluginInstanceSelection 插件实例列表。
+	IaCPluginInstanceSelection client.InstanceSelectionID = "iac_plugin_instance"
 )
 
 // ActionType action type to register iam.
@@ -144,6 +148,15 @@ const (
 	SubAccountEdit client.ActionID = "sub_account_edit"
 	// AccountDelete account delete action id to register iam.
 	AccountDelete client.ActionID = "account_delete"
+
+	// IaCPluginInstanceFind 插件实例查看。
+	IaCPluginInstanceFind client.ActionID = "iac_plugin_instance_find"
+	// IaCPluginInstanceCreate 插件实例创建。该动作不关联资源实例。
+	IaCPluginInstanceCreate client.ActionID = "iac_plugin_instance_create"
+	// IaCPluginInstanceEdit 插件实例编辑。
+	IaCPluginInstanceEdit client.ActionID = "iac_plugin_instance_edit"
+	// IaCPluginInstanceDelete 插件实例删除。
+	IaCPluginInstanceDelete client.ActionID = "iac_plugin_instance_delete"
 
 	// ResourceFind resource find action id to register iam.
 	ResourceFind client.ActionID = "resource_find"
@@ -266,6 +279,11 @@ var ActionIDNameMap = map[client.ActionID]string{
 	IaaSResCreate:  "资源-IaaS资源创建",
 	IaaSResOperate: "资源-IaaS资源操作",
 	IaaSResDelete:  "资源-IaaS资源删除",
+
+	IaCPluginInstanceFind:   "资源-插件实例查看",
+	IaCPluginInstanceCreate: "资源-插件实例创建",
+	IaCPluginInstanceEdit:   "资源-插件实例编辑",
+	IaCPluginInstanceDelete: "资源-插件实例删除",
 
 	CLBResCreate:  "负载均衡创建",
 	CLBResOperate: "负载均衡操作",

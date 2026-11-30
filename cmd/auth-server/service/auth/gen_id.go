@@ -1007,3 +1007,29 @@ func genIaCPluginResource(a *meta.ResourceAttribute) (client.ActionID, []client.
 		return "", nil, errf.Newf(errf.InvalidParameter, "unsupported hcm action: %s", a.Basic.Action)
 	}
 }
+
+// genIaCPluginInstanceResource 将插件实例操作映射到实例级权限。创建不关联实例。
+func genIaCPluginInstanceResource(a *meta.ResourceAttribute) (client.ActionID, []client.Resource, error) {
+	if a.Basic.Action == meta.Create {
+		return sys.IaCPluginInstanceCreate, make([]client.Resource, 0), nil
+	}
+
+	res := client.Resource{
+		System: sys.SystemIDHCM,
+		Type:   sys.IaCPluginInstance,
+	}
+	if len(a.ResourceID) > 0 {
+		res.ID = a.ResourceID
+	}
+
+	switch a.Basic.Action {
+	case meta.Find:
+		return sys.IaCPluginInstanceFind, []client.Resource{res}, nil
+	case meta.Update:
+		return sys.IaCPluginInstanceEdit, []client.Resource{res}, nil
+	case meta.Delete:
+		return sys.IaCPluginInstanceDelete, []client.Resource{res}, nil
+	default:
+		return "", nil, errf.Newf(errf.InvalidParameter, "unsupported hcm action: %s", a.Basic.Action)
+	}
+}

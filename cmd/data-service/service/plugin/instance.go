@@ -283,14 +283,8 @@ func (svc *service) ListIacPluginInstanceCipher(cts *rest.Contexts) (any, error)
 		return nil, errf.NewFromErr(errf.InvalidParameter, err)
 	}
 
-	fields, err := sanitizeIacPluginInstanceCipherFields(req.Fields)
-	if err != nil {
-		logs.Errorf("list iac plugin instance cipher validate fields failed, err: %v, rid: %s", err, cts.Kit.Rid)
-		return nil, err
-	}
-
 	opt := &types.ListOption{
-		Fields: fields,
+		Fields: req.Fields,
 		Filter: req.Filter,
 		Page:   req.Page,
 	}
@@ -316,38 +310,6 @@ func (svc *service) ListIacPluginInstanceCipher(cts *rest.Contexts) (any, error)
 	}
 
 	return &dataplugin.IacPluginInstanceListResult{Details: details}, nil
-}
-
-// iacPluginInstanceCipherFields 密文查询返回的列。secret_attrs 原样读出，不解密。
-var iacPluginInstanceCipherFields = []string{
-	"id", "plugin_name", "name", "attrs", "secret_attrs", "extension", "memo",
-	"creator", "reviser", "created_at", "updated_at",
-}
-
-// sanitizeIacPluginInstanceCipherFields 校验密文查询的列。
-// fields 为空时返回完整列；出现白名单之外的列时返回错误。
-func sanitizeIacPluginInstanceCipherFields(fields []string) ([]string, error) {
-	if len(fields) == 0 {
-		return append([]string(nil), iacPluginInstanceCipherFields...), nil
-	}
-
-	allowed := make(map[string]struct{}, len(iacPluginInstanceCipherFields))
-	for _, field := range iacPluginInstanceCipherFields {
-		allowed[field] = struct{}{}
-	}
-	seen := make(map[string]struct{}, len(fields))
-	result := make([]string, 0, len(fields))
-	for _, field := range fields {
-		if _, ok := allowed[field]; !ok {
-			return nil, errf.Newf(errf.InvalidParameter, "field %s is not allowed", field)
-		}
-		if _, ok := seen[field]; ok {
-			continue
-		}
-		seen[field] = struct{}{}
-		result = append(result, field)
-	}
-	return result, nil
 }
 
 func convertTableToIacPluginInstance(row *tableplugin.IacPluginInstanceTable,

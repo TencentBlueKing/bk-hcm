@@ -71,6 +71,8 @@ func (s *auth) ListAuthInstances(cts *rest.Contexts) (interface{}, error) {
 	case sys.BillCloudVendor:
 		// special vendor list from root account table
 		return s.listBillCloudVendors(cts.Kit, req)
+	case sys.IaCPluginInstance:
+		opts.TableName = table.IacPluginInstanceTable
 	default:
 		return nil, fmt.Errorf("resource type %s not support", req.ResourceType)
 	}

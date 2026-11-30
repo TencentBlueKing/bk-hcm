@@ -131,6 +131,9 @@ const (
 
 	// IaCPlugin IaC 插件（平台级）
 	IaCPlugin ResourceType = "iac_plugin"
+
+	// IaCPluginInstance 插件实例（平台级）
+	IaCPluginInstance ResourceType = "iac_plugin_instance"
 )
 
 // resourceTypes 所有合法的 ResourceType 枚举值
@@ -180,6 +183,7 @@ var resourceTypes = map[ResourceType]struct{}{
 	GlobalConfig:             {},
 	PermissionPolicyLibrary:  {},
 	IaCPlugin:                {},
+	IaCPluginInstance:        {},
 }
 
 // Validate 验证 ResourceType

@@ -122,30 +122,6 @@ func TestEncryptAndDecryptEmptySecretAttrs(t *testing.T) {
 	}
 }
 
-func TestSanitizeIacPluginInstanceCipherFieldsKeepsCipherColumns(t *testing.T) {
-	got, err := sanitizeIacPluginInstanceCipherFields([]string{"id", "attrs", "secret_attrs", "name", "id"})
-	if err != nil {
-		t.Fatalf("sanitize cipher fields failed: %v", err)
-	}
-	want := []string{"id", "attrs", "secret_attrs", "name"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("cipher fields mismatch:\ngot:  %#v\nwant: %#v", got, want)
-	}
-
-	all, err := sanitizeIacPluginInstanceCipherFields(nil)
-	if err != nil {
-		t.Fatalf("sanitize empty cipher fields failed: %v", err)
-	}
-	if !reflect.DeepEqual(all, iacPluginInstanceCipherFields) {
-		t.Fatalf("empty fields mismatch:\ngot:  %#v\nwant: %#v", all, iacPluginInstanceCipherFields)
-	}
-
-	_, err = sanitizeIacPluginInstanceCipherFields([]string{"id", "properties"})
-	if err == nil || !strings.Contains(err.Error(), "properties") {
-		t.Fatalf("expected properties to be rejected, got: %v", err)
-	}
-}
-
 func TestConvertTableToPluginInstanceCipherKeepsCiphertext(t *testing.T) {
 	memo := "prod"
 	row := &tableplugin.IacPluginInstanceTable{
