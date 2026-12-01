@@ -26,7 +26,7 @@ import (
 	"strings"
 	"sync"
 
-	pluginschema "hcm/cmd/hc-service/logics/plugin/schema"
+	pluginschema "hcm/cmd/hc-service/logics/iac-plugin/schema"
 	coreplugin "hcm/pkg/api/core/plugin"
 	dataplugin "hcm/pkg/api/data-service/plugin"
 	proto "hcm/pkg/api/hc-service/iac-plugin"

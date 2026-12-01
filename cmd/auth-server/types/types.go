@@ -188,6 +188,8 @@ func getResourceIDField(resType client.TypeID) (string, error) {
 		return "id", nil
 	case sys.BillCloudVendor:
 		return "vendor", nil
+	case sys.IaCPluginInstance:
+		return "id", nil
 
 	default:
 		return "", errf.New(errf.InvalidParameter, "resource type not support")
@@ -205,6 +207,8 @@ func getResourceKeywordField(resType client.TypeID) (string, error) {
 		return "name", nil
 	case sys.BillCloudVendor:
 		return "vendor", nil
+	case sys.IaCPluginInstance:
+		return "name", nil
 	default:
 		return "", errf.New(errf.InvalidParameter, "resource type not support")
 	}

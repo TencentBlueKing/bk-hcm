@@ -68,5 +68,16 @@ func GenerateStaticInstanceSelections() []client.InstanceSelection {
 				},
 			},
 		},
+		{
+			ID:     IaCPluginInstanceSelection,
+			Name:   "插件实例列表",
+			NameEn: "IaC Plugin Instance List",
+			ResourceTypeChain: []client.ResourceChain{
+				{
+					SystemID: SystemIDHCM,
+					ID:       IaCPluginInstance,
+				},
+			},
+		},
 	}
 }

@@ -24,7 +24,7 @@ import (
 	"hcm/pkg/api/core"
 )
 
-// PluginInstance 插件实例对外核心模型（hc-service 返回完整明文 properties，不暴露 attrs/secret_attrs 内部拆分形态）。
+// PluginInstance 插件实例明文模型。attrs 与解密后的 secret_attrs 已合并为 properties，不暴露拆分后的两份字段。
 type PluginInstance struct {
 	ID             string         `json:"id"`
 	PluginName     string         `json:"plugin_name"`
@@ -36,7 +36,8 @@ type PluginInstance struct {
 	*core.Revision `json:",inline"`
 }
 
-// IacPluginInstance data-service 层插件实例模型（包含同构拆分的 attrs 与叶子已解密的 secret_attrs）。
+// IacPluginInstance data-service 层插件实例模型。
+// Attrs 与 SecretAttrs 按属性敏感标记同构拆分；SecretAttrs 叶子值是否已解密由查询接口决定。
 type IacPluginInstance struct {
 	ID             string         `json:"id"`
 	PluginName     string         `json:"plugin_name"`

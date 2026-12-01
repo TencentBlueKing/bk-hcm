@@ -26,6 +26,8 @@ import (
 	"testing"
 
 	"hcm/pkg/cryptography"
+	tableplugin "hcm/pkg/dal/table/plugin"
+	tabletypes "hcm/pkg/dal/table/types"
 )
 
 func newTestCipher(t *testing.T) cryptography.Crypto {
@@ -117,5 +119,39 @@ func TestEncryptAndDecryptEmptySecretAttrs(t *testing.T) {
 	}
 	if len(dec) != 0 {
 		t.Fatalf("expected empty map, got %v", dec)
+	}
+}
+
+func TestConvertTableToPluginInstanceCipherKeepsCiphertext(t *testing.T) {
+	memo := "prod"
+	row := &tableplugin.IacPluginInstanceTable{
+		ID:          "pi-001",
+		PluginName:  "tencentcloud",
+		Name:        "prod-gz",
+		Attrs:       tabletypes.JsonField(`{"region":"ap-guangzhou"}`),
+		SecretAttrs: tabletypes.JsonField(`{"secret_key":"cipher-text"}`),
+		Extension:   tabletypes.JsonField(`{"bk_biz_id":1001}`),
+		Memo:        &memo,
+		TenantID:    "default",
+		Creator:     "user",
+		Reviser:     "user",
+	}
+
+	got, err := convertTableToPluginInstanceCipher(row)
+	if err != nil {
+		t.Fatalf("convert basic instance failed: %v", err)
+	}
+	if got.ID != row.ID || got.PluginName != row.PluginName || got.Name != row.Name || got.Memo == nil ||
+		*got.Memo != memo {
+		t.Fatalf("basic instance mismatch: %+v", got)
+	}
+	if got.Extension["bk_biz_id"] != float64(1001) {
+		t.Fatalf("extension mismatch: %#v", got.Extension)
+	}
+	if got.Attrs["region"] != "ap-guangzhou" {
+		t.Fatalf("attrs mismatch: %#v", got.Attrs)
+	}
+	if got.SecretAttrs["secret_key"] != "cipher-text" {
+		t.Fatalf("secret_attrs should stay ciphertext, got: %#v", got.SecretAttrs)
 	}
 }

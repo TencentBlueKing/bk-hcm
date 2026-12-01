@@ -73,6 +73,18 @@ var (
 			},
 		},
 	}
+	iacPluginInstanceResource = []client.RelateResourceType{
+		{
+			SystemID: SystemIDHCM,
+			ID:       IaCPluginInstance,
+			InstanceSelections: []client.RelatedInstanceSelection{
+				{
+					SystemID: SystemIDHCM,
+					ID:       IaCPluginInstanceSelection,
+				},
+			},
+		},
+	}
 	billCloudVendorResource = []client.RelateResourceType{
 		{
 			SystemID: SystemIDHCM,
@@ -386,7 +398,45 @@ func genResourceAccessActions() []client.ResourceAction {
 	}}...)
 	actions = append(actions, genCosResAccessActions()...)
 	actions = append(actions, genCloudVendorConfigAccessActions()...)
+	actions = append(actions, genIaCPluginInstanceActions()...)
 	return actions
+}
+
+// genIaCPluginInstanceActions 插件实例权限。创建不关联实例，查看、编辑、删除关联具体实例。
+func genIaCPluginInstanceActions() []client.ResourceAction {
+	return []client.ResourceAction{{
+		ID:                   IaCPluginInstanceFind,
+		Name:                 ActionIDNameMap[IaCPluginInstanceFind],
+		NameEn:               "Find IaC Plugin Instance",
+		Type:                 View,
+		RelatedResourceTypes: iacPluginInstanceResource,
+		RelatedActions:       nil,
+		Version:              1,
+	}, {
+		ID:                   IaCPluginInstanceCreate,
+		Name:                 ActionIDNameMap[IaCPluginInstanceCreate],
+		NameEn:               "Create IaC Plugin Instance",
+		Type:                 Create,
+		RelatedResourceTypes: nil,
+		RelatedActions:       nil,
+		Version:              1,
+	}, {
+		ID:                   IaCPluginInstanceEdit,
+		Name:                 ActionIDNameMap[IaCPluginInstanceEdit],
+		NameEn:               "Edit IaC Plugin Instance",
+		Type:                 Edit,
+		RelatedResourceTypes: iacPluginInstanceResource,
+		RelatedActions:       nil,
+		Version:              1,
+	}, {
+		ID:                   IaCPluginInstanceDelete,
+		Name:                 ActionIDNameMap[IaCPluginInstanceDelete],
+		NameEn:               "Delete IaC Plugin Instance",
+		Type:                 Delete,
+		RelatedResourceTypes: iacPluginInstanceResource,
+		RelatedActions:       nil,
+		Version:              1,
+	}}
 }
 
 func genCloudSelectionActions() []client.ResourceAction {

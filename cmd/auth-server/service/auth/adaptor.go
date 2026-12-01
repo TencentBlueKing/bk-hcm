@@ -92,6 +92,7 @@ var genResourceFuncMap = map[meta.ResourceType]genResourceFunc{
 	meta.GlobalConfig:             genGlobalConfigResource,
 	meta.PermissionPolicyLibrary:  genPermissionPolicyLibraryResource,
 	meta.IaCPlugin:                genIaCPluginResource,
+	meta.IaCPluginInstance:        genIaCPluginInstanceResource,
 }
 
 func genApplicationResources(a *meta.ResourceAttribute) (client.ActionID, []client.Resource, error) {

@@ -28,8 +28,8 @@ import (
 	"strings"
 	"time"
 
+	pluginschema "hcm/cmd/hc-service/logics/iac-plugin/schema"
 	"hcm/cmd/hc-service/logics/iac-plugin/tf-plugin/discovery"
-	pluginschema "hcm/cmd/hc-service/logics/plugin/schema"
 	"hcm/cmd/hc-service/logics/tfruntime"
 	"hcm/cmd/hc-service/logics/tfruntime/executor"
 	"hcm/cmd/hc-service/types"

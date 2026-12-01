@@ -58,6 +58,24 @@ func GenerateResourceCreatorActions() client.ResourceCreatorActions {
 				SubResourceTypes: nil,
 			},
 			{
+				ResourceID: IaCPluginInstance,
+				Actions: []client.CreatorRelatedAction{
+					{
+						ID:         IaCPluginInstanceFind,
+						IsRequired: false,
+					},
+					{
+						ID:         IaCPluginInstanceEdit,
+						IsRequired: false,
+					},
+					{
+						ID:         IaCPluginInstanceDelete,
+						IsRequired: false,
+					},
+				},
+				SubResourceTypes: nil,
+			},
+			{
 				ResourceID: MainAccount,
 				Actions: []client.CreatorRelatedAction{
 					{

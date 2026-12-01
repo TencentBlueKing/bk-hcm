@@ -59,10 +59,18 @@ func (c *IacPluginInstanceClient) BatchDelete(kt *kit.Kit, req *dataplugin.IacPl
 		c.client, rest.DELETE, kt, req, "/iac_plugin_instance/batch")
 }
 
-// List 列表查询 iac_plugin_instance 记录。
+// List 列表查询 iac_plugin_instance 记录，响应中的 secret_attrs 为解密后的明文。
 func (c *IacPluginInstanceClient) List(kt *kit.Kit, req *dataplugin.IacPluginInstanceListReq) (
 	*dataplugin.IacPluginInstanceListResult, error) {
 
 	return common.Request[dataplugin.IacPluginInstanceListReq, dataplugin.IacPluginInstanceListResult](
 		c.client, rest.POST, kt, req, "/iac_plugin_instance/list")
+}
+
+// ListCipher 列表查询 iac_plugin_instance 记录，返回 attrs 与 secret_attrs，且不解密 secret_attrs。
+func (c *IacPluginInstanceClient) ListCipher(kt *kit.Kit, req *dataplugin.IacPluginInstanceListReq) (
+	*dataplugin.IacPluginInstanceListResult, error) {
+
+	return common.Request[dataplugin.IacPluginInstanceListReq, dataplugin.IacPluginInstanceListResult](
+		c.client, rest.POST, kt, req, "/iac_plugin_instance/cipher/list")
 }
