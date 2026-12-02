@@ -21,8 +21,11 @@
 package iacplugin
 
 import (
+	"hcm/pkg/api/core"
+	coreplugin "hcm/pkg/api/core/plugin"
 	proto "hcm/pkg/api/hc-service/iac-plugin"
 	"hcm/pkg/client/common"
+	"hcm/pkg/criteria/errf"
 	"hcm/pkg/kit"
 	"hcm/pkg/rest"
 )
@@ -53,4 +56,93 @@ func (c *Client) UpgradeHTTP(kt *kit.Kit, req *proto.HTTPUpgradeReq) (*proto.HTT
 func (c *Client) UpdateHTTP(kt *kit.Kit, req *proto.HTTPUpdateReq) (*proto.HTTPPluginResult, error) {
 	return common.Request[proto.HTTPUpdateReq, proto.HTTPPluginResult](c.client, rest.POST, kt, req,
 		"/http/update")
+}
+
+// Health calls GET /health to probe plugin liveness and return plugin_version.
+func (c *Client) Health(kt *kit.Kit, pluginName string) (*proto.HealthResult, error) {
+	params := map[string]string{"plugin": pluginName}
+	return requestGetWithParams[proto.HealthResult](c.client, kt, "/health", params)
+}
+
+// GetSchema calls GET /schema to retrieve plugin schema from cache/DB.
+func (c *Client) GetSchema(kt *kit.Kit, pluginName, pluginVersion string) (*coreplugin.PluginSchema, error) {
+	params := map[string]string{"plugin": pluginName}
+	if pluginVersion != "" {
+		params["plugin_version"] = pluginVersion
+	}
+	return requestGetWithParams[coreplugin.PluginSchema](c.client, kt, "/schema", params)
+}
+
+// Execute calls POST /execute to create, update, or delete a single resource.
+func (c *Client) Execute(kt *kit.Kit, req *proto.ExecuteReq) (*proto.ExecuteResult, error) {
+	return common.Request[proto.ExecuteReq, proto.ExecuteResult](
+		c.client, rest.POST, kt, req, "/execute")
+}
+
+// GetResult calls POST /result to query the current execution result of an async Execute.
+func (c *Client) GetResult(kt *kit.Kit, req *proto.GetResultReq) (*proto.ExecuteResult, error) {
+	return common.Request[proto.GetResultReq, proto.ExecuteResult](
+		c.client, rest.POST, kt, req, "/result")
+}
+
+// Stop calls POST /stop to stop an in-progress async Execute.
+func (c *Client) Stop(kt *kit.Kit, req *proto.StopReq) (*proto.ExecuteResult, error) {
+	return common.Request[proto.StopReq, proto.ExecuteResult](
+		c.client, rest.POST, kt, req, "/stop")
+}
+
+// Plan calls POST /plan to preview resource changes without modifying external state.
+func (c *Client) Plan(kt *kit.Kit, req *proto.PlanReq) (*proto.PlanResult, error) {
+	return common.Request[proto.PlanReq, proto.PlanResult](
+		c.client, rest.POST, kt, req, "/plan")
+}
+
+// Validate calls POST /validate to validate user configuration against plugin rules.
+func (c *Client) Validate(kt *kit.Kit, req *proto.ValidateReq) (*proto.ValidateResult, error) {
+	return common.Request[proto.ValidateReq, proto.ValidateResult](
+		c.client, rest.POST, kt, req, "/validate")
+}
+
+// Import calls POST /import to import an existing external resource by import_id.
+func (c *Client) Import(kt *kit.Kit, req *proto.ImportReq) (*proto.StateResult, error) {
+	return common.Request[proto.ImportReq, proto.StateResult](
+		c.client, rest.POST, kt, req, "/import")
+}
+
+// Refresh calls POST /refresh to refresh external resource state using saved state.
+func (c *Client) Refresh(kt *kit.Kit, req *proto.RefreshReq) (*proto.StateResult, error) {
+	return common.Request[proto.RefreshReq, proto.StateResult](
+		c.client, rest.POST, kt, req, "/refresh")
+}
+
+// ReadData calls POST /read_data to query a read-only data source.
+func (c *Client) ReadData(kt *kit.Kit, req *proto.ReadDataReq) (*proto.ReadDataResult, error) {
+	return common.Request[proto.ReadDataReq, proto.ReadDataResult](
+		c.client, rest.POST, kt, req, "/read_data")
+}
+
+// List calls POST /list to paginate resource items under the plugin instance scope.
+func (c *Client) List(kt *kit.Kit, req *proto.ListReq) (*proto.ListResult, error) {
+	return common.Request[proto.ListReq, proto.ListResult](
+		c.client, rest.POST, kt, req, "/list")
+}
+
+func requestGetWithParams[R any](cli rest.ClientInterface, kt *kit.Kit, subPath string,
+	params map[string]string) (*R, error) {
+
+	resp := new(core.BaseResp[*R])
+	err := cli.Verb(rest.GET).
+		WithContext(kt.Ctx).
+		SubResourcef(subPath).
+		WithParams(params).
+		WithHeaders(kt.Header()).
+		Do().
+		Into(resp)
+	if err != nil {
+		return nil, err
+	}
+	if resp.Code != errf.OK {
+		return nil, errf.New(resp.Code, resp.Message)
+	}
+	return resp.Data, nil
 }

@@ -27,6 +27,7 @@ import (
 
 	"hcm/cmd/hc-service/logics/iac-plugin/check"
 	httpplugin "hcm/cmd/hc-service/logics/iac-plugin/http-plugin"
+	"hcm/cmd/hc-service/logics/iac-plugin/router"
 	pluginschema "hcm/cmd/hc-service/logics/iac-plugin/schema"
 	"hcm/cmd/hc-service/logics/iac-plugin/tf-plugin/discovery"
 	"hcm/cmd/hc-service/logics/iac-plugin/tf-plugin/register"
@@ -104,6 +105,10 @@ func (s *Service) initIaCPlugin() error {
 				FailureThreshold: int(cfg.HTTP.CheckFailureThreshold),
 				LockLeaseSeconds: cfg.LockLeaseSeconds,
 			}))
+	}
+	s.pluginRouter, err = router.New(s.clientSet.DataService(), schemaMgr, httpPlugin)
+	if err != nil {
+		return fmt.Errorf("new plugin router failed, err: %v", err)
 	}
 
 	s.iacPlugin = &iacPluginManager{
