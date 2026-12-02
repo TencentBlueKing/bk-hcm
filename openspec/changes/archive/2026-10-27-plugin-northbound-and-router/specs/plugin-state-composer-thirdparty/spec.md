@@ -22,7 +22,7 @@
 - **递归配置校验（`validateBlockConfig`）**：
   - 若任意层级 `config` 中包含既不在当前 `Block.Attributes` 也不在 `Block.NestedBlocks` 中声明的字段，或包含纯 `computed`（`computed=true, required=false, optional=false`）且值非 `nil` 的属性，或嵌套块值容器类型与 `NestingMode` 不匹配（`Single`/`Group` 须为 `map[string]any`，`Map` 须为 `map[string]map[string]any`，`List`/`Set` 须为 `[]map[string]any`），系统 MUST 返回 `errf.InvalidParameter`（`code=2000001`）拒绝请求；
 - **多层级与通配路径 `recompute` 校验（`buildRecomputeSet`）**：
-  - 支持顶层属性（如 `"bk_module_id"`）、Single/Group 嵌套块或 `AttributeNestedType` 子属性（如 `"system_disk.disk_type"`、`"network.private_ip"`）、List/Set 嵌套块精确下标路径（如 `"data_disks[0].kms_key_id"`）或无下标通配路径（如 `"data_disks.kms_key_id"`）、Map 嵌套块带动态 key 路径（如 `"labels_map.env.tag_id"`）或省略动态 key 通配路径（如 `"labels_map.tag_id"`）以及多层嵌套组合路径；
+  - 支持顶层属性（如 `"bk_module_id"`）、Single/Group 嵌套块或 `AttributeNestedType` 子属性（如 `"system_disk.disk_type"`、`"network.private_ip"`）、List/Set 嵌套块精确下标路径（如 `"data_disks[0].kms_key_id"`）或无下标通配路径（如 `"data_disks.kms_key_id"`）、Map 嵌套块带动态 key 路径（如 `labels_map["env"].tag_id`、`labels_map["app.k8s.io/name"].tag_id`）或省略动态 key 通配路径（如 `"labels_map.tag_id"`）以及多层嵌套组合路径；
   - 若 `recompute` 路径语法非法（如非列表块带下标、下标非数字）、目标属性在 Schema 中不存在，或目标属性不满足 `optional=true && computed=true`，系统 MUST 返回 `errf.InvalidParameter`（`code=2000001`）拒绝请求；
 - **叶子属性与嵌套块递归合成（`composeBlockState`）**：
   - 对 `required` 或纯 `optional`（`computed=false`）属性：取 `config` 中的值（`config` 未指定则为 `nil`）；
@@ -31,7 +31,7 @@
   - 对嵌套属性（`AttributeNestedType`）与嵌套块（`NestedBlocks`）：Single/Group 按对象一对一对齐递归合成；Map 按字典 key 对齐递归合成；List/Set 按数组下标 `i` 对齐递归合成（当 `i < len(priorSlice)` 时对齐旧元素保留未改动 `computed`/`optional+computed` 子属性，当 `i >= len(priorSlice)` 新增元素时 `priorItem=nil` 按创建规则置 `nil`）。
 
 #### Scenario: 更新时合成顶层与多层嵌套块属性并按精确/通配 recompute 路径显式置 null 重算
-- **WHEN** ① 顶层更新场景：资源 Schema 含 `required` 字段 `bk_biz_id`、纯 `optional` 字段 `operator`、`optional+computed` 字段 `bk_cloud_id` 与 `bk_module_id`、纯 `computed` 字段 `bk_host_id`，刷新后 `prior_state={"bk_biz_id":213, "bk_cloud_id":0, "bk_module_id":5001, "operator":"old", "bk_host_id":10086}`，入参 `config={"bk_biz_id":213}` 且 `recompute=["bk_module_id"]`；或 ② 嵌套块更新场景：含 `AttributeNestedType`（`network`）、Single 块（`system_disk`）、二层 List 块（`forward_balancer_ids[].target_attribute[]`，含已有元素修改与末尾新增元素）及 Map 块（`labels_map`），并传入 `recompute=["forward_balancer_ids[0].kms_key_id", "labels_map.env.tag_id"]`
+- **WHEN** ① 顶层更新场景：资源 Schema 含 `required` 字段 `bk_biz_id`、纯 `optional` 字段 `operator`、`optional+computed` 字段 `bk_cloud_id` 与 `bk_module_id`、纯 `computed` 字段 `bk_host_id`，刷新后 `prior_state={"bk_biz_id":213, "bk_cloud_id":0, "bk_module_id":5001, "operator":"old", "bk_host_id":10086}`，入参 `config={"bk_biz_id":213}` 且 `recompute=["bk_module_id"]`；或 ② 嵌套块更新场景：含 `AttributeNestedType`（`network`）、Single 块（`system_disk`）、二层 List 块（`forward_balancer_ids[].target_attribute[]`，含已有元素修改与末尾新增元素）及 Map 块（`labels_map`），并传入 `recompute=["forward_balancer_ids[0].kms_key_id", "labels_map[\"env\"].tag_id"]`
 - **THEN** ① 顶层合成的 `proposed_state` 为 `{"bk_biz_id":213, "bk_cloud_id":0, "bk_module_id":nil, "operator":nil, "bk_host_id":10086}`；② 嵌套块已有元素保留未改动 `computed`/`optional+computed` 子字段、命中 `recompute` 的子字段置为 `nil`、List 末尾新增元素的 `computed`/`optional+computed` 未指定子字段置为 `nil`
 
 #### Scenario: 顶层或嵌套块中 config 包含未知/纯 computed 字段或 recompute 路径非法时报错拒绝

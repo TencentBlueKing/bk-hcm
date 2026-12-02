@@ -127,6 +127,18 @@ func TestExecuteAndPlanReq_Validate(t *testing.T) {
 			wantErr:    true,
 		},
 		{
+			name:       "empty prior_state map on update",
+			priorState: map[string]any{},
+			config:     map[string]any{"bk_biz_id": 213},
+			wantErr:    true,
+		},
+		{
+			name:       "empty prior_state map on delete",
+			priorState: map[string]any{},
+			config:     nil,
+			wantErr:    true,
+		},
+		{
 			name:       "recompute contains empty string",
 			priorState: map[string]any{"bk_biz_id": 213},
 			config:     map[string]any{"bk_biz_id": 213},

@@ -29,8 +29,6 @@ import (
 	dataservice "hcm/pkg/client/data-service"
 	"hcm/pkg/criteria/enumor"
 	"hcm/pkg/criteria/errf"
-	"hcm/pkg/dal/dao/tools"
-	"hcm/pkg/iacplugin"
 	"hcm/pkg/kit"
 	"hcm/pkg/logs"
 )
@@ -99,16 +97,10 @@ func (s *Service) Resolve(kt *kit.Kit, pluginName, instanceID, typeName string,
 }
 
 func (s *Service) getLatestPlugin(kt *kit.Kit, pluginName string) (*coreplugin.IaCPlugin, error) {
-	records, err := s.dataCli.Global.IaCPlugin.ListAll(kt, tools.EqualExpression("plugin_name", pluginName), nil)
+	latest, err := s.dataCli.Global.IaCPlugin.GetLatest(kt, pluginName, nil)
 	if err != nil {
-		logs.Errorf("list iac plugin %s failed, err: %v, rid: %s", pluginName, err, kt.Rid)
+		logs.Errorf("get latest iac plugin %s failed, err: %v, rid: %s", pluginName, err, kt.Rid)
 		return nil, err
-	}
-
-	latest, err := iacplugin.Latest(records)
-	if err != nil {
-		logs.Errorf("select latest iac plugin %s failed, err: %v, rid: %s", pluginName, err, kt.Rid)
-		return nil, errf.NewFromErr(errf.Aborted, err)
 	}
 	if latest == nil {
 		return nil, errf.Newf(errf.RecordNotFound, "iac plugin %s not found", pluginName)

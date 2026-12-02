@@ -23,8 +23,8 @@ package instance
 import (
 	"fmt"
 
+	pluginschema "hcm/cmd/hc-service/logics/iac-plugin/schema"
 	"hcm/pkg/criteria/errf"
-	"hcm/pkg/tools/assert"
 
 	tfjson "github.com/hashicorp/terraform-json"
 	"github.com/zclconf/go-cty/cty"
@@ -56,7 +56,7 @@ func splitBlockProperties(block *tfjson.SchemaBlock, props map[string]any, prefi
 		if val == nil {
 			continue
 		}
-		fieldPath := joinFieldPath(prefix, key)
+		fieldPath := pluginschema.JoinFieldPath(prefix, key)
 
 		// 命中当前层的 Attributes（含标量、集合、cty.Object 以及 Plugin Framework 的 NestedAttribute）
 		if attr, ok := block.Attributes[key]; ok && attr != nil {
@@ -102,7 +102,7 @@ func validateRequiredBlockFields(block *tfjson.SchemaBlock, props map[string]any
 		if attr == nil || !attr.Required {
 			continue
 		}
-		fieldPath := joinFieldPath(prefix, key)
+		fieldPath := pluginschema.JoinFieldPath(prefix, key)
 		val, exists := props[key]
 		if !exists || val == nil {
 			return errf.Newf(errf.InvalidParameter, "required property %q is missing", fieldPath)
@@ -113,7 +113,7 @@ func validateRequiredBlockFields(block *tfjson.SchemaBlock, props map[string]any
 		if blockType == nil || blockType.MinItems == 0 {
 			continue
 		}
-		fieldPath := joinFieldPath(prefix, key)
+		fieldPath := pluginschema.JoinFieldPath(prefix, key)
 		val, exists := props[key]
 		if !exists || val == nil {
 			return errf.Newf(errf.InvalidParameter,
@@ -128,26 +128,14 @@ func validateRequiredBlockFields(block *tfjson.SchemaBlock, props map[string]any
 // - 若为 Plugin Framework 的 AttributeNestedType（nested_type），将其适配为虚拟 SchemaBlockType 复用嵌套块递归校验与拆分；
 // - 若为常规 AttributeType（cty.Type），校验标量/集合/对象/元组类型后按外层 Sensitive 归入 attrs 或 secretAttrs。
 func splitAndValidateAttribute(attr *tfjson.SchemaAttribute, val any, fieldPath string) (any, any, bool, bool, error) {
-	if attr.Computed && !attr.Optional && !attr.Required {
+	if pluginschema.IsComputedOnly(attr) {
 		return nil, nil, false, false, errf.Newf(errf.InvalidParameter,
 			"property %q is computed read-only and cannot be set", fieldPath)
 	}
 
-	// Terraform 存在两套嵌套结构定义方式，对应 terraform-json 中两个不同结构体：
-	// 1) SDKv2 的 NestedBlocks（block_types）：类型为 *tfjson.SchemaBlockType，子字段挂在 Block.Attributes 下；
-	// 2) Plugin Framework 的 AttributeNestedType（nested_type）：类型为 *tfjson.SchemaNestedAttributeType，
-	//    直接平铺持有 NestingMode / MinItems / MaxItems / Attributes，没有内层 Block 包装。
-	// 两者的校验与同构拆分语义完全一致（按 NestingMode 分发、校验数量上下限、递归拆分内部 Attributes），
-	// 但 Go 结构体不同无法直接传参，因此将 SchemaNestedAttributeType 包装为等价的 SchemaBlockType 以复用同一套逻辑。
+	// 将 Plugin Framework 的 AttributeNestedType 包装为等价的 SchemaBlockType 复用嵌套块递归校验与拆分逻辑。
 	if attr.AttributeNestedType != nil {
-		syntheticBlockType := &tfjson.SchemaBlockType{
-			NestingMode: attr.AttributeNestedType.NestingMode,
-			MinItems:    attr.AttributeNestedType.MinItems,
-			MaxItems:    attr.AttributeNestedType.MaxItems,
-			Block: &tfjson.SchemaBlock{
-				Attributes: attr.AttributeNestedType.Attributes,
-			},
-		}
+		syntheticBlockType := pluginschema.ToSyntheticBlockType(attr.AttributeNestedType)
 		subAttrs, subSecrets, hasAttrs, hasSecrets, err := splitNestedBlockValue(syntheticBlockType, val, fieldPath)
 		if err != nil {
 			return nil, nil, false, false, err
@@ -163,7 +151,7 @@ func splitAndValidateAttribute(attr *tfjson.SchemaAttribute, val any, fieldPath 
 	// 由于 cty.Type 仅描述数据结构与元素类型，不包含子字段级的 Sensitive 元数据，
 	// 因此完成递归类型校验后，直接按当前属性外层的 Sensitive 标记将整个属性值归入 attrs 或 secretAttrs。
 	if attr.AttributeType != cty.NilType {
-		if err := validateCtyType(attr.AttributeType, val, fieldPath); err != nil {
+		if err := pluginschema.ValidateCtyType(attr.AttributeType, val, fieldPath); err != nil {
 			return nil, nil, false, false, err
 		}
 	}
@@ -172,125 +160,6 @@ func splitAndValidateAttribute(attr *tfjson.SchemaAttribute, val any, fieldPath 
 		return nil, val, false, true, nil
 	}
 	return val, nil, true, false, nil
-}
-
-// validateCtyType 递归校验 JSON 值是否符合声明的 cty.Type（支持标量、List/Set、Map、Object、Tuple）。
-func validateCtyType(ty cty.Type, val any, fieldPath string) error {
-	if ty == cty.NilType || ty == cty.DynamicPseudoType {
-		return nil
-	}
-
-	switch {
-	case ty == cty.String:
-		if _, ok := val.(string); !ok {
-			return errf.Newf(errf.InvalidParameter, "property %q expects string value", fieldPath)
-		}
-	case ty == cty.Bool:
-		if _, ok := val.(bool); !ok {
-			return errf.Newf(errf.InvalidParameter, "property %q expects bool value", fieldPath)
-		}
-	case ty == cty.Number:
-		if !assert.IsNumeric(val) {
-			return errf.Newf(errf.InvalidParameter, "property %q expects number value", fieldPath)
-		}
-	case ty.IsListType() || ty.IsSetType():
-		return validateCtySlice(ty.ElementType(), val, fieldPath)
-	case ty.IsMapType():
-		return validateCtyMap(ty.ElementType(), val, fieldPath)
-	case ty.IsObjectType():
-		return validateCtyObject(ty, val, fieldPath)
-	case ty.IsTupleType():
-		return validateCtyTuple(ty, val, fieldPath)
-	default:
-		return nil
-	}
-
-	return nil
-}
-
-// validateCtyObject 校验 cty.Object 结构体的非可选字段必填性、未知字段拦截及各子字段类型。
-func validateCtyObject(ty cty.Type, val any, fieldPath string) error {
-	objMap, ok := val.(map[string]any)
-	if !ok {
-		return errf.Newf(errf.InvalidParameter, "property %q expects object value", fieldPath)
-	}
-	attrTypes := ty.AttributeTypes()
-	for k := range attrTypes {
-		if ty.AttributeOptional(k) {
-			continue
-		}
-		itemVal, exists := objMap[k]
-		if !exists || itemVal == nil {
-			return errf.Newf(errf.InvalidParameter,
-				"required property %q is missing", joinFieldPath(fieldPath, k))
-		}
-	}
-	for k, itemVal := range objMap {
-		itemPath := joinFieldPath(fieldPath, k)
-		attrTy, exists := attrTypes[k]
-		if !exists {
-			return errf.Newf(errf.InvalidParameter,
-				"unknown property %q is not defined in provider schema", itemPath)
-		}
-		if itemVal == nil {
-			continue
-		}
-		if err := validateCtyType(attrTy, itemVal, itemPath); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// validateCtyTuple 校验 cty.Tuple 定长数组的长度与各位置元素类型。
-func validateCtyTuple(ty cty.Type, val any, fieldPath string) error {
-	sliceVal, ok := val.([]any)
-	if !ok {
-		return errf.Newf(errf.InvalidParameter, "property %q expects tuple/array value", fieldPath)
-	}
-	elemTypes := ty.TupleElementTypes()
-	if len(sliceVal) != len(elemTypes) {
-		return errf.Newf(errf.InvalidParameter,
-			"property %q expects %d tuple elements, got %d", fieldPath, len(elemTypes), len(sliceVal))
-	}
-	for i, elemTy := range elemTypes {
-		if sliceVal[i] == nil {
-			continue
-		}
-		itemPath := fmt.Sprintf("%s[%d]", fieldPath, i)
-		if err := validateCtyType(elemTy, sliceVal[i], itemPath); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validateCtySlice(elemType cty.Type, val any, fieldPath string) error {
-	sliceVal, ok := val.([]any)
-	if !ok {
-		return errf.Newf(errf.InvalidParameter, "property %q expects list/array value", fieldPath)
-	}
-	for i, item := range sliceVal {
-		itemPath := fmt.Sprintf("%s[%d]", fieldPath, i)
-		if err := validateCtyType(elemType, item, itemPath); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validateCtyMap(elemType cty.Type, val any, fieldPath string) error {
-	mapVal, ok := val.(map[string]any)
-	if !ok {
-		return errf.Newf(errf.InvalidParameter, "property %q expects map/object value", fieldPath)
-	}
-	for k, item := range mapVal {
-		itemPath := joinFieldPath(fieldPath, k)
-		if err := validateCtyType(elemType, item, itemPath); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // splitNestedBlockValue 按嵌套模式（single/group、map、list/set）分发嵌套块或嵌套属性的递归校验与拆分。
@@ -382,7 +251,7 @@ func splitMapNestedBlock(blockType *tfjson.SchemaBlockType, val any, fieldPath s
 	attrsMap := make(map[string]any)
 	secretMap := make(map[string]any)
 	for k, item := range outerMap {
-		itemPath := joinFieldPath(fieldPath, k)
+		itemPath := pluginschema.JoinFieldPath(fieldPath, k)
 		itemMap, ok := item.(map[string]any)
 		if !ok {
 			return nil, nil, false, false, errf.Newf(errf.InvalidParameter,
@@ -451,12 +320,4 @@ func mergeJSONNode(attrNode, secretNode any) any {
 
 	// 3. 标量叶子节点或类型不一致时，以敏感属性节点值覆盖
 	return secretNode
-}
-
-// joinFieldPath 拼接带点号分隔的层级属性路径，用于错误提示定位。
-func joinFieldPath(prefix, key string) string {
-	if len(prefix) == 0 {
-		return key
-	}
-	return prefix + "." + key
 }

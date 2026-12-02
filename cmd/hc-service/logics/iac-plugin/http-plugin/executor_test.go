@@ -275,6 +275,15 @@ func buildNestedResourceBlock() *tfjson.SchemaBlock {
 								},
 							},
 						},
+						"labels_map": {
+							NestingMode: tfjson.SchemaNestingModeMap,
+							Block: &tfjson.SchemaBlock{
+								Attributes: map[string]*tfjson.SchemaAttribute{
+									"value":  {AttributeType: cty.String, Required: true},
+									"tag_id": {AttributeType: cty.String, Optional: true, Computed: true},
+								},
+							},
+						},
 					},
 				},
 			},
@@ -318,7 +327,8 @@ func TestComposeProposedState_NestedBlocksAndRecompute(t *testing.T) {
 			},
 		},
 		"labels_map": map[string]any{
-			"env": map[string]any{"value": "prod", "tag_id": "tag-01"},
+			"env":                 map[string]any{"value": "prod", "tag_id": "tag-01"},
+			"app.k8s.io/instance": map[string]any{"value": "web", "tag_id": "tag-02"},
 		},
 	}
 	cfg := map[string]any{
@@ -336,11 +346,15 @@ func TestComposeProposedState_NestedBlocksAndRecompute(t *testing.T) {
 			},
 		},
 		"labels_map": map[string]any{
-			"env": map[string]any{"value": "staging"},
+			"env":                 map[string]any{"value": "staging"},
+			"app.k8s.io/instance": map[string]any{"value": "web-v2"},
 		},
 	}
 
-	recompute := []string{"forward_balancer_ids[0].kms_key_id", "labels_map.env.tag_id"}
+	recompute := []string{
+		"forward_balancer_ids[0].kms_key_id",
+		`labels_map["app.k8s.io/instance"].tag_id`,
+	}
 	proposed, err := ComposeProposedState(block, prior, cfg, recompute)
 	assert.NoError(t, err)
 	assert.Equal(t, map[string]any{
@@ -377,9 +391,67 @@ func TestComposeProposedState_NestedBlocksAndRecompute(t *testing.T) {
 			},
 		},
 		"labels_map": map[string]any{
-			"env": map[string]any{"value": "staging", "tag_id": nil},
+			"env":                 map[string]any{"value": "staging", "tag_id": "tag-01"},
+			"app.k8s.io/instance": map[string]any{"value": "web-v2", "tag_id": nil},
 		},
 	}, proposed)
+}
+
+func TestComposeProposedState_ListToMapWildcardRecompute(t *testing.T) {
+	block := buildNestedResourceBlock()
+	prior := map[string]any{
+		"id":            "ins-1",
+		"instance_name": "web-01",
+		"forward_balancer_ids": []any{
+			map[string]any{
+				"load_balancer_id": "lb-01",
+				"labels_map": map[string]any{
+					"env.prod": map[string]any{"value": "v1", "tag_id": "t-0-1"},
+					"team":     map[string]any{"value": "t1", "tag_id": "t-0-2"},
+				},
+			},
+			map[string]any{
+				"load_balancer_id": "lb-02",
+				"labels_map": map[string]any{
+					"env.prod": map[string]any{"value": "v2", "tag_id": "t-1-1"},
+				},
+			},
+		},
+	}
+	cfg := map[string]any{
+		"instance_name": "web-01",
+		"forward_balancer_ids": []any{
+			map[string]any{
+				"load_balancer_id": "lb-01",
+				"labels_map": map[string]any{
+					"env.prod": map[string]any{"value": "v1"},
+					"team":     map[string]any{"value": "t1"},
+				},
+			},
+			map[string]any{
+				"load_balancer_id": "lb-02",
+				"labels_map": map[string]any{
+					"env.prod": map[string]any{"value": "v2"},
+				},
+			},
+		},
+	}
+
+	// List 通配 + Map 通配：命中所有列表项下所有 map key 的 tag_id
+	proposedAll, err := ComposeProposedState(block, prior, cfg, []string{"forward_balancer_ids.labels_map.tag_id"})
+	assert.NoError(t, err)
+	balancers := proposedAll["forward_balancer_ids"].([]any)
+	assert.Nil(t, balancers[0].(map[string]any)["labels_map"].(map[string]any)["env.prod"].(map[string]any)["tag_id"])
+	assert.Nil(t, balancers[0].(map[string]any)["labels_map"].(map[string]any)["team"].(map[string]any)["tag_id"])
+	assert.Nil(t, balancers[1].(map[string]any)["labels_map"].(map[string]any)["env.prod"].(map[string]any)["tag_id"])
+
+	// List 通配 + Map 精确含 '.' key：仅命中 env.prod，保留 team
+	proposedDotKey, err := ComposeProposedState(block, prior, cfg, []string{`forward_balancer_ids.labels_map["env.prod"].tag_id`})
+	assert.NoError(t, err)
+	balancers2 := proposedDotKey["forward_balancer_ids"].([]any)
+	assert.Nil(t, balancers2[0].(map[string]any)["labels_map"].(map[string]any)["env.prod"].(map[string]any)["tag_id"])
+	assert.Equal(t, "t-0-2", balancers2[0].(map[string]any)["labels_map"].(map[string]any)["team"].(map[string]any)["tag_id"])
+	assert.Nil(t, balancers2[1].(map[string]any)["labels_map"].(map[string]any)["env.prod"].(map[string]any)["tag_id"])
 }
 
 func TestComposeProposedState_NestedNegativeValidation(t *testing.T) {
@@ -438,6 +510,34 @@ func TestComposeProposedState_NestedNegativeValidation(t *testing.T) {
 			name:      "recompute has invalid slice index syntax",
 			config:    map[string]any{"instance_name": "web-01"},
 			recompute: []string{"forward_balancer_ids[abc].rule_id"},
+		},
+		{
+			name:      "recompute uses unquoted map key instead of bracketed syntax",
+			config:    map[string]any{"instance_name": "web-01"},
+			recompute: []string{"labels_map.env.tag_id"},
+		},
+		{
+			name:      "recompute uses map key syntax on list block",
+			config:    map[string]any{"instance_name": "web-01"},
+			recompute: []string{`forward_balancer_ids["0"].rule_id`},
+		},
+		{
+			name:      "recompute uses slice index on map block",
+			config:    map[string]any{"instance_name": "web-01"},
+			recompute: []string{"labels_map[0].tag_id"},
+		},
+		{
+			name: "attribute cty type mismatch in config",
+			config: map[string]any{
+				"instance_name": 12345,
+			},
+		},
+		{
+			name: "nested attribute cty type mismatch in config",
+			config: map[string]any{
+				"instance_name": "web-01",
+				"system_disk":   map[string]any{"disk_size": "not-a-number"},
+			},
 		},
 	}
 
@@ -683,6 +783,87 @@ func TestExecutor_GatewayFailureAndRSAPayloadLimit(t *testing.T) {
 	assert.Error(t, err)
 	assert.Equal(t, errf.InvalidParameter, errf.Error(err).Code)
 	assert.Equal(t, callsBefore, atomic.LoadInt32(&sb.applyCalls))
+}
+
+type nilDataSouthbound struct{}
+
+func (nilDataSouthbound) Health(*kit.Kit) (*plugin.HealthData, error) { return nil, nil }
+func (nilDataSouthbound) GetSchema(*kit.Kit) (*plugin.PluginSchema, error) {
+	return nil, nil
+}
+func (nilDataSouthbound) Apply(*kit.Kit, *plugin.ApplyReq) (*plugin.ApplyData, error) {
+	return nil, nil
+}
+func (nilDataSouthbound) GetResult(*kit.Kit, *plugin.GetResultReq) (*plugin.ApplyData, error) {
+	return nil, nil
+}
+func (nilDataSouthbound) Stop(*kit.Kit, *plugin.StopReq) (*plugin.ApplyData, error) {
+	return nil, nil
+}
+func (nilDataSouthbound) Plan(*kit.Kit, *plugin.PlanReq) (*plugin.PlanData, error) {
+	return nil, nil
+}
+func (nilDataSouthbound) Validate(*kit.Kit, *plugin.ValidateReq) (*plugin.ValidateData, error) {
+	return nil, nil
+}
+func (nilDataSouthbound) Import(*kit.Kit, *plugin.ImportReq) (*plugin.StateData, error) {
+	return nil, nil
+}
+func (nilDataSouthbound) Refresh(*kit.Kit, *plugin.RefreshReq) (*plugin.StateData, error) {
+	return nil, nil
+}
+func (nilDataSouthbound) ReadData(*kit.Kit, *plugin.ReadDataReq) (*plugin.StateData, error) {
+	return nil, nil
+}
+func (nilDataSouthbound) List(*kit.Kit, *plugin.ListReq) (*plugin.ListData, error) {
+	return nil, nil
+}
+
+func TestExecutor_NilSouthboundResponseReturnsAborted(t *testing.T) {
+	_, pubPEM := generateTestRSAKeyPair(t)
+	routeCtx := buildTestRouteContext(pubPEM, map[string]any{"token": "tok"})
+	exec := newTestExecutor(nilDataSouthbound{})
+	kt := kit.New()
+	commonReq := proto.CommonInstanceReq{Plugin: "bkcmdb", PluginInstanceID: "i1", TypeName: "bkcmdb_host"}
+
+	// Delete with pre-Refresh returning nil data MUST fail with Aborted instead of short-circuiting as deleted.
+	_, err := exec.Execute(kt, routeCtx.Plugin, routeCtx.Schema, routeCtx.Properties, &proto.ExecuteReq{
+		CommonInstanceReq: commonReq,
+		PriorState:        map[string]any{"bk_host_id": 10086},
+		Config:            nil,
+	})
+	assert.Error(t, err)
+	assert.Equal(t, errf.Aborted, errf.Error(err).Code)
+
+	// Create (no pre-Refresh) with Apply/Plan returning nil data must return Aborted without panicking.
+	_, err = exec.Execute(kt, routeCtx.Plugin, routeCtx.Schema, routeCtx.Properties, &proto.ExecuteReq{
+		CommonInstanceReq: commonReq,
+		Config:            map[string]any{"bk_biz_id": 213},
+	})
+	assert.Error(t, err)
+	assert.Equal(t, errf.Aborted, errf.Error(err).Code)
+
+	_, err = exec.Plan(kt, routeCtx.Plugin, routeCtx.Schema, routeCtx.Properties, &proto.PlanReq{
+		CommonInstanceReq: commonReq,
+		Config:            map[string]any{"bk_biz_id": 213},
+	})
+	assert.Error(t, err)
+	assert.Equal(t, errf.Aborted, errf.Error(err).Code)
+
+	_, err = exec.GetResult(kt, routeCtx.Plugin, routeCtx.Properties, &proto.GetResultReq{CommonInstanceReq: commonReq, ApplyID: "ap-1"})
+	assert.Equal(t, errf.Aborted, errf.Error(err).Code)
+	_, err = exec.Stop(kt, routeCtx.Plugin, routeCtx.Properties, &proto.StopReq{CommonInstanceReq: commonReq, ApplyID: "ap-1"})
+	assert.Equal(t, errf.Aborted, errf.Error(err).Code)
+	_, err = exec.Validate(kt, routeCtx.Plugin, routeCtx.Properties, &proto.ValidateReq{CommonInstanceReq: commonReq, Config: map[string]any{}})
+	assert.Equal(t, errf.Aborted, errf.Error(err).Code)
+	_, err = exec.Import(kt, routeCtx.Plugin, routeCtx.Properties, &proto.ImportReq{CommonInstanceReq: commonReq, ImportID: "imp-1"})
+	assert.Equal(t, errf.Aborted, errf.Error(err).Code)
+	_, err = exec.Refresh(kt, routeCtx.Plugin, routeCtx.Properties, &proto.RefreshReq{CommonInstanceReq: commonReq, State: map[string]any{"id": 1}})
+	assert.Equal(t, errf.Aborted, errf.Error(err).Code)
+	_, err = exec.ReadData(kt, routeCtx.Plugin, routeCtx.Properties, &proto.ReadDataReq{CommonInstanceReq: commonReq, Config: map[string]any{}})
+	assert.Equal(t, errf.Aborted, errf.Error(err).Code)
+	_, err = exec.List(kt, routeCtx.Plugin, routeCtx.Properties, &proto.ListReq{CommonInstanceReq: commonReq, Limit: 10})
+	assert.Equal(t, errf.Aborted, errf.Error(err).Code)
 }
 
 func TestZeroSecretLeakAnd50GoroutineConcurrency(t *testing.T) {

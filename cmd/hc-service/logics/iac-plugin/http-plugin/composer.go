@@ -21,19 +21,37 @@ package httpplugin
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
+	pluginschema "hcm/cmd/hc-service/logics/iac-plugin/schema"
 	"hcm/pkg/criteria/errf"
 
 	tfjson "github.com/hashicorp/terraform-json"
+	"github.com/zclconf/go-cty/cty"
 )
+
+type recomputeStepKind uint8
+
+const (
+	recomputeStepAttr recomputeStepKind = iota
+	recomputeStepIndex
+	recomputeStepMapKey
+)
+
+type recomputeStep struct {
+	kind   recomputeStepKind
+	attr   string
+	index  int
+	mapKey string
+}
 
 // ValidateConfigAndRecompute validates user config and recompute attributes against the resource SchemaBlock.
 func ValidateConfigAndRecompute(block *tfjson.SchemaBlock, config map[string]any, recompute []string) error {
 	if block == nil {
 		return errf.New(errf.InvalidParameter, "resource schema block is nil")
 	}
-	if _, err := buildRecomputeSet(block, recompute); err != nil {
+	if _, err := buildRecomputePatterns(block, recompute); err != nil {
 		return err
 	}
 	if config == nil {
@@ -75,7 +93,7 @@ func ComposeProposedState(block *tfjson.SchemaBlock, priorState, config map[stri
 		return nil, errf.New(errf.InvalidParameter, "resource schema block is nil")
 	}
 
-	recomputeSet, err := buildRecomputeSet(block, recompute)
+	patterns, err := buildRecomputePatterns(block, recompute)
 	if err != nil {
 		return nil, err
 	}
@@ -88,65 +106,46 @@ func ComposeProposedState(block *tfjson.SchemaBlock, priorState, config map[stri
 		return nil, err
 	}
 
-	return composeBlockState(block, priorState, config, recomputeSet, ""), nil
+	return composeBlockState(block, priorState, config, patterns, nil), nil
 }
 
-// buildRecomputeSet validates each path in recompute against the SchemaBlock tree and returns a lookup set.
+// buildRecomputePatterns validates each path in recompute against the SchemaBlock tree and
+// compiles it into step patterns.
 //
 // 支持的 recompute 路径格式示例：
 //   - 顶层属性：         "bk_module_id"
 //   - Single 嵌套块属性： "system_disk.disk_type" 或 AttributeNestedType "network.private_ip"
 //   - List 嵌套块属性：   "data_disks[0].kms_key_id"（指定下标）或 "data_disks.kms_key_id"（通配所有元素）
-//   - Map 嵌套块属性：    "labels_map.env.tag_id"（其中 "env" 不是 Schema 中的字段名，而是用户 config 中动态传入的 map 字典 key）
-//     或 "labels_map.tag_id"（省略动态 map key，通配 labels_map 下所有字典项的 tag_id）
-//   - 多层嵌套块属性：   "forward_balancer_ids[0].target_attribute[1].weight"
-func buildRecomputeSet(block *tfjson.SchemaBlock, recompute []string) (map[string]struct{}, error) {
-	recomputeSet := make(map[string]struct{}, len(recompute))
+//   - Map 嵌套块属性：    `labels_map["env"].tag_id`、`labels_map["app.k8s.io/name"].tag_id`（指定动态 key，允许含 '.'）
+//     或 "labels_map.tag_id"（省略动态 key，通配 labels_map 下所有字典项的 tag_id）
+//   - 多层嵌套组合属性：  `data_disks[0].labels_map["env"].tag_id`、`data_disks.labels_map.tag_id`
+func buildRecomputePatterns(block *tfjson.SchemaBlock, recompute []string) ([][]recomputeStep, error) {
+	patterns := make([][]recomputeStep, 0, len(recompute))
 	for _, field := range recompute {
-		attr, ok := findAttributeByPath(block, field)
-		if !ok || attr == nil {
+		steps, ok := parseRecomputePath(field)
+		if !ok {
+			return nil, errf.Newf(errf.InvalidParameter, "invalid recompute attribute path %q", field)
+		}
+		attr, found := findAttributeBySteps(block, steps)
+		if !found || attr == nil {
 			return nil, errf.Newf(errf.InvalidParameter, "unknown attribute %q in recompute", field)
 		}
 		if !(attr.Optional && attr.Computed) {
 			return nil, errf.Newf(errf.InvalidParameter,
 				"recompute attribute %q must be an optional+computed attribute in schema", field)
 		}
-		recomputeSet[field] = struct{}{}
+		patterns = append(patterns, steps)
 	}
-	return recomputeSet, nil
+	return patterns, nil
 }
 
-func findAttributeByPath(block *tfjson.SchemaBlock, path string) (*tfjson.SchemaAttribute, bool) {
-	return findAttributeFromParts(block, strings.Split(path, "."))
-}
-
-// findAttributeFromParts 沿点分路径分段在 SchemaBlock 树中递归查找目标 SchemaAttribute。
-//
-// 寻址示例：
-//  1. 路径 "forward_balancer_ids[0].target_attribute[0].weight"
-//     parts = ["forward_balancer_ids[0]", "target_attribute[0]", "weight"]
-//     - 第 1 层：解析出 key="forward_balancer_ids", hasIdx=true
-//     -> 命中 NestedBlocks["forward_balancer_ids"] (list 模式) -> 进入子 Block；
-//     - 第 2 层：解析出 key="target_attribute", hasIdx=true
-//     -> 命中子 Block.NestedBlocks["target_attribute"] (list 模式) -> 进入孙 Block；
-//     - 第 3 层（末段）：len(parts)==1, key="weight", hasIdx=false -> 返回孙 Block.Attributes["weight"]。
-//  2. Map 模式路径 "labels_map.env.tag_id"
-//     parts = ["labels_map", "env", "tag_id"]
-//     - 第 1 层：命中 NestedBlocks["labels_map"] (map 模式)；
-//     - 先尝试在 labels_map.Block 下直接找 ["env", "tag_id"]（未命中，因为 "env" 是运行时动态 map key 而非 Schema 字段名）；
-//     - 触发 Map 模式分支：跳过动态 key parts[1]（"env"），拿剩余的 parts[2:]（["tag_id"]）在 labels_map.Block 下查找，命中 Attributes["tag_id"]。
-func findAttributeFromParts(curr *tfjson.SchemaBlock, parts []string) (*tfjson.SchemaAttribute, bool) {
-	if curr == nil || len(parts) == 0 {
+// findAttributeBySteps 沿解析后的路径步骤在 SchemaBlock 树中递归查找目标 SchemaAttribute。
+func findAttributeBySteps(curr *tfjson.SchemaBlock, steps []recomputeStep) (*tfjson.SchemaAttribute, bool) {
+	if curr == nil || len(steps) == 0 || steps[0].kind != recomputeStepAttr {
 		return nil, false
 	}
-	key, hasIdx, valid := parsePathSegment(parts[0])
-	if !valid {
-		return nil, false
-	}
-	if len(parts) == 1 {
-		if hasIdx {
-			return nil, false
-		}
+	key := steps[0].attr
+	if len(steps) == 1 {
 		attr, ok := curr.Attributes[key]
 		return attr, ok && attr != nil
 	}
@@ -155,18 +154,21 @@ func findAttributeFromParts(curr *tfjson.SchemaBlock, parts []string) (*tfjson.S
 	if bt == nil || bt.Block == nil {
 		return nil, false
 	}
-	if hasIdx && !isSliceNestingMode(bt.NestingMode) {
-		return nil, false
-	}
-	if attr, ok := findAttributeFromParts(bt.Block, parts[1:]); ok {
-		return attr, true
-	}
-	if bt.NestingMode == tfjson.SchemaNestingModeMap && len(parts) >= 3 {
-		if _, mapKeyHasIdx, mapKeyValid := parsePathSegment(parts[1]); mapKeyValid && !mapKeyHasIdx {
-			return findAttributeFromParts(bt.Block, parts[2:])
+
+	switch steps[1].kind {
+	case recomputeStepIndex:
+		if !isSliceNestingMode(bt.NestingMode) || len(steps) < 3 {
+			return nil, false
 		}
+		return findAttributeBySteps(bt.Block, steps[2:])
+	case recomputeStepMapKey:
+		if bt.NestingMode != tfjson.SchemaNestingModeMap || len(steps) < 3 {
+			return nil, false
+		}
+		return findAttributeBySteps(bt.Block, steps[2:])
+	default:
+		return findAttributeBySteps(bt.Block, steps[1:])
 	}
-	return nil, false
 }
 
 // lookupChildBlockType 统一从当前 SchemaBlock 的 NestedBlocks（SDKv2 block_types）
@@ -176,7 +178,7 @@ func lookupChildBlockType(curr *tfjson.SchemaBlock, key string) *tfjson.SchemaBl
 		return bt
 	}
 	if attr, ok := curr.Attributes[key]; ok && attr != nil && attr.AttributeNestedType != nil {
-		return toSyntheticBlockType(attr.AttributeNestedType)
+		return pluginschema.ToSyntheticBlockType(attr.AttributeNestedType)
 	}
 	return nil
 }
@@ -184,27 +186,28 @@ func lookupChildBlockType(curr *tfjson.SchemaBlock, key string) *tfjson.SchemaBl
 // validateBlockConfig 递归校验当前 SchemaBlock 层级下的用户 config：
 //  1. 拦截既不在 Attributes 也不在 NestedBlocks 中的未知字段；
 //  2. 拦截非 nil 的纯 computed 属性（computed=true, required=false, optional=false）；
-//  3. 若属性为 AttributeNestedType 或属于 NestedBlocks，继续向下递归校验子块内容。
-//
-// 报错路径示例：
-//   - 顶层未知字段：        unknown attribute "foo" in config
-//   - 二层 List 嵌套块内未知：unknown attribute "forward_balancer_ids[0].target_attribute[1].bad_field" in config
-//   - 嵌套块内设置纯 computed：computed-only attribute "system_disk.disk_id" cannot be set in config
+//  3. 若普通属性声明了 AttributeType，提前调用 ValidateCtyType 校验值类型；
+//  4. 若属性为 AttributeNestedType 或属于 NestedBlocks，继续向下递归校验子块内容。
 func validateBlockConfig(block *tfjson.SchemaBlock, config map[string]any, prefix string) error {
 	for k, v := range config {
-		fieldPath := joinFieldPath(prefix, k)
+		fieldPath := pluginschema.JoinFieldPath(prefix, k)
 		attr, isAttr := block.Attributes[k]
 		bt, isBlock := block.NestedBlocks[k]
 		if !isAttr && !isBlock {
 			return errf.Newf(errf.InvalidParameter, "unknown attribute %q in config", fieldPath)
 		}
-		if isAttr && attr != nil {
-			if isComputedOnly(attr) && v != nil {
+		if isAttr && attr != nil && v != nil {
+			if pluginschema.IsComputedOnly(attr) {
 				return errf.Newf(errf.InvalidParameter, "computed-only attribute %q cannot be set in config", fieldPath)
 			}
-			if attr.AttributeNestedType != nil && v != nil {
-				bt = toSyntheticBlockType(attr.AttributeNestedType)
+			if attr.AttributeNestedType != nil {
+				bt = pluginschema.ToSyntheticBlockType(attr.AttributeNestedType)
 				isBlock = true
+			}
+			if attr.AttributeNestedType == nil && attr.AttributeType != cty.NilType {
+				if err := pluginschema.ValidateCtyType(attr.AttributeType, v, fieldPath); err != nil {
+					return err
+				}
 			}
 		}
 		if isBlock && bt != nil && v != nil {
@@ -244,7 +247,7 @@ func validateMapNestedBlock(block *tfjson.SchemaBlock, val any, fieldPath string
 		return errf.Newf(errf.InvalidParameter, "nested block %q expects map of objects", fieldPath)
 	}
 	for k, item := range outerMap {
-		itemPath := joinFieldPath(fieldPath, k)
+		itemPath := fmt.Sprintf("%s[%q]", fieldPath, k)
 		itemMap, ok := item.(map[string]any)
 		if !ok {
 			return errf.Newf(errf.InvalidParameter, "nested block element %q expects object value", itemPath)
@@ -277,20 +280,20 @@ func validateSliceNestedBlock(block *tfjson.SchemaBlock, val any, fieldPath stri
 // composeBlockState 递归合成单个 SchemaBlock 层级的 proposed_state：
 //  1. 遍历 Attributes：普通属性按 4 类属性规则合成；AttributeNestedType 递归合成子属性；
 //  2. 遍历 NestedBlocks：当 config 中存在该子块时，取出 priorState 同名子块对齐并递归合成。
-func composeBlockState(block *tfjson.SchemaBlock, priorState, config map[string]any, recomputeSet map[string]struct{},
-	prefix string) map[string]any {
+func composeBlockState(block *tfjson.SchemaBlock, priorState, config map[string]any,
+	patterns [][]recomputeStep, prefix []recomputeStep) map[string]any {
 
 	proposed := make(map[string]any, len(block.Attributes)+len(block.NestedBlocks))
 	for name, attr := range block.Attributes {
 		if attr == nil {
 			continue
 		}
-		fieldPath := joinFieldPath(prefix, name)
+		fieldPath := appendStep(prefix, recomputeStep{kind: recomputeStepAttr, attr: name})
 		if attr.AttributeNestedType != nil {
-			proposed[name] = composeNestedAttrValue(name, fieldPath, attr, priorState, config, recomputeSet)
+			proposed[name] = composeNestedAttrValue(name, fieldPath, attr, priorState, config, patterns)
 			continue
 		}
-		proposed[name] = composeAttributeValue(name, fieldPath, attr, priorState, config, recomputeSet)
+		proposed[name] = composeAttributeValue(name, fieldPath, attr, priorState, config, patterns)
 	}
 
 	for name, bt := range block.NestedBlocks {
@@ -306,47 +309,43 @@ func composeBlockState(block *tfjson.SchemaBlock, priorState, config map[string]
 		if priorState != nil {
 			rawPrior = priorState[name]
 		}
-		proposed[name] = composeNestedBlockValue(bt, rawPrior, val, recomputeSet, joinFieldPath(prefix, name))
+		fieldPath := appendStep(prefix, recomputeStep{kind: recomputeStepAttr, attr: name})
+		proposed[name] = composeNestedBlockValue(bt, rawPrior, val, patterns, fieldPath)
 	}
 
 	return proposed
 }
 
 // composeNestedAttrValue 处理 Plugin Framework 风格的嵌套属性（AttributeNestedType）：
-//   - 若用户在 config 中未传该外层属性（或传 nil）：退化为按外层 attr 自身的 Optional/Computed 规则处理
-//     （例如 network 为 optional+computed 且 config 未传时，直接沿用 priorState["network"] 整棵子树）；
-//   - 若用户在 config 中传入了非 nil 的子对象（如 {"network": {"subnet_id": "sub-1"}}）：
-//     将其与 priorState["network"]（如 {"subnet_id": "sub-1", "private_ip": "10.0.0.1", "mac_address": "aa:bb"}）
-//     对齐递归，合成出保留了 private_ip 和 mac_address 的完整子对象。
-func composeNestedAttrValue(name, fieldPath string, attr *tfjson.SchemaAttribute, priorState, config map[string]any,
-	recomputeSet map[string]struct{}) any {
+//   - 若用户在 config 中未传该外层属性（或传 nil）：退化为按外层 attr 自身的 Optional/Computed 规则处理；
+//   - 若用户在 config 中传入了非 nil 的子对象：将其与 priorState[name] 对齐递归合成。
+func composeNestedAttrValue(name string, fieldPath []recomputeStep, attr *tfjson.SchemaAttribute,
+	priorState, config map[string]any, patterns [][]recomputeStep) any {
 
 	rawCfg, hasCfg := config[name]
 	if !hasCfg || rawCfg == nil {
-		return composeAttributeValue(name, fieldPath, attr, priorState, config, recomputeSet)
+		return composeAttributeValue(name, fieldPath, attr, priorState, config, patterns)
 	}
 	var rawPrior any
 	if priorState != nil {
 		rawPrior = priorState[name]
 	}
-	bt := toSyntheticBlockType(attr.AttributeNestedType)
-	return composeNestedBlockValue(bt, rawPrior, rawCfg, recomputeSet, fieldPath)
+	bt := pluginschema.ToSyntheticBlockType(attr.AttributeNestedType)
+	return composeNestedBlockValue(bt, rawPrior, rawCfg, patterns, fieldPath)
 }
 
 // composeNestedBlockValue 按 NestingMode 将嵌套块的旧状态 rawPrior 与新配置 rawCfg 对齐并递归合成：
-//   - Single / Group：priorMap 与 cfgMap 一对一对齐，路径保持 fieldPath（如 "system_disk"）；
-//   - Map：           按字典 key 对齐 priorOuter[k] 与 cfgOuter[k]，路径为 "labels_map.env"；
-//   - List / Set：    按下标 i 对齐 priorSlice[i] 与 cfgSlice[i]，路径为 "data_disks[i]"：
-//     若 i < len(priorSlice)（更新已有元素），传入 priorSlice[i] 从而保留其内部 computed/optional+computed 字段；
-//     若 i >= len(priorSlice)（列表末尾新增元素），priorItem 为 nil，子块内部按创建规则将未指定字段置为 nil。
+//   - Single / Group：priorMap 与 cfgMap 一对一对齐；
+//   - Map：           按字典 key 对齐 priorOuter[k] 与 cfgOuter[k]，追加 MapKey(k) 步骤；
+//   - List / Set：    按下标 i 对齐 priorSlice[i] 与 cfgSlice[i]，追加 Index(i) 步骤。
 func composeNestedBlockValue(bt *tfjson.SchemaBlockType, rawPrior, rawCfg any,
-	recomputeSet map[string]struct{}, fieldPath string) any {
+	patterns [][]recomputeStep, fieldPath []recomputeStep) any {
 
 	switch bt.NestingMode {
 	case tfjson.SchemaNestingModeSingle, tfjson.SchemaNestingModeGroup:
 		cfgMap, _ := rawCfg.(map[string]any)
 		priorMap, _ := rawPrior.(map[string]any)
-		return composeBlockState(bt.Block, priorMap, cfgMap, recomputeSet, fieldPath)
+		return composeBlockState(bt.Block, priorMap, cfgMap, patterns, fieldPath)
 	case tfjson.SchemaNestingModeMap:
 		cfgOuter, _ := rawCfg.(map[string]any)
 		priorOuter, _ := rawPrior.(map[string]any)
@@ -357,11 +356,8 @@ func composeNestedBlockValue(bt *tfjson.SchemaBlockType, rawPrior, rawCfg any,
 			if priorOuter != nil {
 				priorItem, _ = priorOuter[k].(map[string]any)
 			}
-			// k 是用户在 config 中传入的运行时动态 map key（如 "env"），而非 Schema 字段名；
-			// 若 recompute 传了通配路径 "labels_map.tag_id"，将子块内部相对路径透传进 itemRecompute 以便匹配。
-			itemPath := joinFieldPath(fieldPath, k)
-			itemRecompute := deriveMapItemRecomputeSet(recomputeSet, fieldPath, itemPath)
-			out[k] = composeBlockState(bt.Block, priorItem, cfgItem, itemRecompute, itemPath)
+			itemPath := appendStep(fieldPath, recomputeStep{kind: recomputeStepMapKey, mapKey: k})
+			out[k] = composeBlockState(bt.Block, priorItem, cfgItem, patterns, itemPath)
 		}
 		return out
 	default:
@@ -374,15 +370,11 @@ func composeNestedBlockValue(bt *tfjson.SchemaBlockType, rawPrior, rawCfg any,
 			if i < len(priorSlice) {
 				priorItem, _ = priorSlice[i].(map[string]any)
 			}
-			itemPath := fmt.Sprintf("%s[%d]", fieldPath, i)
-			out[i] = composeBlockState(bt.Block, priorItem, cfgItem, recomputeSet, itemPath)
+			itemPath := appendStep(fieldPath, recomputeStep{kind: recomputeStepIndex, index: i})
+			out[i] = composeBlockState(bt.Block, priorItem, cfgItem, patterns, itemPath)
 		}
 		return out
 	}
-}
-
-func isComputedOnly(attr *tfjson.SchemaAttribute) bool {
-	return attr.Computed && !attr.Required && !attr.Optional
 }
 
 // composeAttributeValue 按 Schema 属性的 4 类规则合成单个叶子属性的值：
@@ -390,13 +382,13 @@ func isComputedOnly(attr *tfjson.SchemaAttribute) bool {
 //     创建时（priorState==nil）置 nil；更新时沿用 priorState[name]。
 //  2. optional + computed（optional=true, computed=true，如 bk_module_id）：
 //     - config 显式传了非 nil 值 -> 取 config[name]；
-//     - config 未传或为 nil：创建时置 nil；更新时若命中 recomputeSet 则显式置 nil 触发重算，否则沿用 priorState[name]。
+//     - config 未传或为 nil：创建时置 nil；更新时若命中 recompute 则显式置 nil 触发重算，否则沿用 priorState[name]。
 //  3. required 或纯 optional（computed=false，如 bk_biz_id、operator）：
 //     取 config[name]（未传则为 nil）。
-func composeAttributeValue(name, fieldPath string, attr *tfjson.SchemaAttribute, priorState, config map[string]any,
-	recomputeSet map[string]struct{}) any {
+func composeAttributeValue(name string, fieldPath []recomputeStep, attr *tfjson.SchemaAttribute,
+	priorState, config map[string]any, patterns [][]recomputeStep) any {
 
-	if isComputedOnly(attr) {
+	if pluginschema.IsComputedOnly(attr) {
 		if priorState == nil {
 			return nil
 		}
@@ -410,7 +402,7 @@ func composeAttributeValue(name, fieldPath string, attr *tfjson.SchemaAttribute,
 		if priorState == nil {
 			return nil
 		}
-		if shouldRecomputeField(fieldPath, recomputeSet) {
+		if shouldRecomputePath(fieldPath, patterns) {
 			return nil
 		}
 		return priorState[name]
@@ -422,109 +414,158 @@ func composeAttributeValue(name, fieldPath string, attr *tfjson.SchemaAttribute,
 	return nil
 }
 
-// shouldRecomputeField 判断当前属性路径是否命中 recompute 集合（同时支持精确下标路径与无下标通配路径）。
-//
-// 示例：当正在合成第 0 个数据盘的子字段，fieldPath = "data_disks[0].kms_key_id" 时：
-//   - 若 recompute 包含精确路径 "data_disks[0].kms_key_id" -> 命中（仅重算第 0 块盘）；
-//   - 若 recompute 包含通配路径 "data_disks.kms_key_id"    -> stripAllSliceIndices 后命中（重算所有数据盘）。
-func shouldRecomputeField(fieldPath string, recomputeSet map[string]struct{}) bool {
-	if _, ok := recomputeSet[fieldPath]; ok {
-		return true
+func shouldRecomputePath(actual []recomputeStep, patterns [][]recomputeStep) bool {
+	for _, pattern := range patterns {
+		if matchRecomputeSteps(actual, pattern) {
+			return true
+		}
 	}
-	wildcardPath := stripAllSliceIndices(fieldPath)
-	_, ok := recomputeSet[wildcardPath]
-	return ok
+	return false
 }
 
-// deriveMapItemRecomputeSet 当 recompute 中包含省略了动态 map key 的通配路径（如 "labels_map.tag_id"）时，
-// 将其展开为当前动态 key 对应的具体路径（如 "labels_map.env.tag_id"），使子块内部能统一按 itemPath 匹配。
-func deriveMapItemRecomputeSet(recomputeSet map[string]struct{}, mapBlockPath, itemPath string) map[string]struct{} {
-	if len(recomputeSet) == 0 {
-		return recomputeSet
-	}
-	prefix := mapBlockPath + "."
-	var expanded map[string]struct{}
-	for p := range recomputeSet {
-		if !strings.HasPrefix(p, prefix) {
+// matchRecomputeSteps 判断实际属性路径是否命中某条 recompute 模式路径。
+// 当 pattern 在 List/Set 或 Map 块后未指定具体下标/key（即省略 [...]）时，通配跳过 actual 中的对应 Index/MapKey 步骤。
+func matchRecomputeSteps(actual, pattern []recomputeStep) bool {
+	ai, pi := 0, 0
+	for pi < len(pattern) && ai < len(actual) {
+		pStep := pattern[pi]
+		aStep := actual[ai]
+		if pStep.kind == recomputeStepAttr {
+			if aStep.kind != recomputeStepAttr || aStep.attr != pStep.attr {
+				return false
+			}
+			ai++
+			pi++
+			// 若 actual 下一步为下标/mapKey，而 pattern 下一步不是下标/mapKey，视为该层通配跳过。
+			if ai < len(actual) && actual[ai].kind != recomputeStepAttr &&
+				(pi >= len(pattern) || pattern[pi].kind == recomputeStepAttr) {
+				ai++
+			}
 			continue
 		}
-		if expanded == nil {
-			expanded = make(map[string]struct{}, len(recomputeSet)+1)
-			for orig := range recomputeSet {
-				expanded[orig] = struct{}{}
-			}
+		if aStep != pStep {
+			return false
 		}
-		expanded[itemPath+"."+strings.TrimPrefix(p, prefix)] = struct{}{}
+		ai++
+		pi++
 	}
-	if expanded != nil {
-		return expanded
-	}
-	return recomputeSet
+	return ai == len(actual) && pi == len(pattern)
 }
 
-func toSyntheticBlockType(nested *tfjson.SchemaNestedAttributeType) *tfjson.SchemaBlockType {
-	return &tfjson.SchemaBlockType{
-		NestingMode: nested.NestingMode,
-		MinItems:    nested.MinItems,
-		MaxItems:    nested.MaxItems,
-		Block:       &tfjson.SchemaBlock{Attributes: nested.Attributes},
-	}
+func appendStep(prefix []recomputeStep, step recomputeStep) []recomputeStep {
+	next := make([]recomputeStep, len(prefix)+1)
+	copy(next, prefix)
+	next[len(prefix)] = step
+	return next
 }
-
 func isSliceNestingMode(mode tfjson.SchemaNestingMode) bool {
-	return mode != tfjson.SchemaNestingModeSingle &&
-		mode != tfjson.SchemaNestingModeGroup &&
-		mode != tfjson.SchemaNestingModeMap
+	return mode == tfjson.SchemaNestingModeList || mode == tfjson.SchemaNestingModeSet
 }
 
-// parsePathSegment 解析单段路径，返回（字段名 key, 是否带数组下标 hasIdx, 语法是否合法 valid）。
-//
-// 示例：
-//   - "system_disk"              -> ("system_disk", false, true)
-//   - "forward_balancer_ids[0]"  -> ("forward_balancer_ids", true, true)
-//   - "forward_balancer_ids[]"   -> ("", false, false)
-//   - "forward_balancer_ids[ab]" -> ("", false, false)
-func parsePathSegment(seg string) (string, bool, bool) {
-	openIdx := strings.IndexByte(seg, '[')
-	if openIdx < 0 {
-		if strings.ContainsRune(seg, ']') || seg == "" {
-			return "", false, false
+// parseRecomputePath 解析 recompute 路径为结构化步骤序列：
+//   - "system_disk.disk_type"                 -> [Attr("system_disk"), Attr("disk_type")]
+//   - "data_disks[0].kms_key_id"              -> [Attr("data_disks"), Index(0), Attr("kms_key_id")]
+//   - `labels_map["app.k8s.io/name"].tag_id`  -> [Attr("labels_map"), MapKey("app.k8s.io/name"), Attr("tag_id")]
+//   - "data_disks.labels_map.tag_id"          -> [Attr("data_disks"), Attr("labels_map"), Attr("tag_id")]
+func parseRecomputePath(path string) ([]recomputeStep, bool) {
+	if path == "" {
+		return nil, false
+	}
+
+	var steps []recomputeStep
+	i := 0
+	for i < len(path) {
+		nameStart := i
+		for i < len(path) && path[i] != '.' && path[i] != '[' {
+			if path[i] == ']' || path[i] == '"' {
+				return nil, false
+			}
+			i++
 		}
-		return seg, false, true
-	}
-	if openIdx == 0 || !strings.HasSuffix(seg, "]") {
-		return "", false, false
-	}
-	idxStr := seg[openIdx+1 : len(seg)-1]
-	if idxStr == "" {
-		return "", false, false
-	}
-	for i := 0; i < len(idxStr); i++ {
-		if idxStr[i] < '0' || idxStr[i] > '9' {
-			return "", false, false
+		if i == nameStart {
+			return nil, false
 		}
+		steps = append(steps, recomputeStep{kind: recomputeStepAttr, attr: path[nameStart:i]})
+
+		if i < len(path) && path[i] == '[' {
+			step, nextIdx, ok := parseBracketStep(path, i)
+			if !ok {
+				return nil, false
+			}
+			steps = append(steps, step)
+			i = nextIdx
+		}
+
+		if i == len(path) {
+			break
+		}
+		if path[i] != '.' || i+1 == len(path) {
+			return nil, false
+		}
+		i++
 	}
-	return seg[:openIdx], true, true
+	return steps, len(steps) > 0
 }
 
-// stripAllSliceIndices 剥离路径中所有段的数组下标，用于通配匹配。
-// 示例："forward_balancer_ids[0].target_attribute[1].weight" -> "forward_balancer_ids.target_attribute.weight"
-func stripAllSliceIndices(path string) string {
-	if !strings.Contains(path, "[") {
-		return path
+func parseBracketStep(path string, openIdx int) (recomputeStep, int, bool) {
+	if openIdx+1 >= len(path) {
+		return recomputeStep{}, 0, false
 	}
-	parts := strings.Split(path, ".")
-	for i, part := range parts {
-		if key, _, valid := parsePathSegment(part); valid {
-			parts[i] = key
+	if path[openIdx+1] == '"' {
+		key, nextIdx, ok := parseQuotedMapKey(path, openIdx+2)
+		if !ok {
+			return recomputeStep{}, 0, false
 		}
+		return recomputeStep{kind: recomputeStepMapKey, mapKey: key}, nextIdx, true
 	}
-	return strings.Join(parts, ".")
+	idx, nextIdx, ok := parseSliceIndex(path, openIdx+1)
+	if !ok {
+		return recomputeStep{}, 0, false
+	}
+	return recomputeStep{kind: recomputeStepIndex, index: idx}, nextIdx, true
 }
 
-func joinFieldPath(prefix, key string) string {
-	if prefix == "" {
-		return key
+// parseQuotedMapKey 解析 ["..."] 中引号内的 map key（支持 \" 与 \\ 转义），返回 key 与 ']' 之后的下标。
+func parseQuotedMapKey(path string, startIdx int) (string, int, bool) {
+	var buf strings.Builder
+	i := startIdx
+	for i < len(path) {
+		ch := path[i]
+		if ch == '\\' {
+			if i+1 >= len(path) || (path[i+1] != '"' && path[i+1] != '\\') {
+				return "", 0, false
+			}
+			buf.WriteByte(path[i+1])
+			i += 2
+			continue
+		}
+		if ch == '"' {
+			if i+1 >= len(path) || path[i+1] != ']' {
+				return "", 0, false
+			}
+			return buf.String(), i + 2, true
+		}
+		buf.WriteByte(ch)
+		i++
 	}
-	return prefix + "." + key
+	return "", 0, false
+}
+
+// parseSliceIndex 解析 [0] 中的非负整数下标，返回整数值与 ']' 之后的下标。
+func parseSliceIndex(path string, startIdx int) (int, int, bool) {
+	i := startIdx
+	for i < len(path) && path[i] != ']' {
+		if path[i] < '0' || path[i] > '9' {
+			return 0, 0, false
+		}
+		i++
+	}
+	if i == startIdx || i >= len(path) {
+		return 0, 0, false
+	}
+	idx, err := strconv.Atoi(path[startIdx:i])
+	if err != nil {
+		return 0, 0, false
+	}
+	return idx, i + 1, true
 }

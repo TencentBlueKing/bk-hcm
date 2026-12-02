@@ -53,7 +53,7 @@ func newTestNorthboundClient(t *testing.T, handler http.HandlerFunc) (*Client, *
 		Client:   httpCli,
 		Discover: testDiscovery{server: srv.URL},
 	}
-	return NewClient(rest.NewClient(cap, "/api/v1/hc")), srv
+	return NewClient(rest.NewClient(cap, "/api/v1/hc/iac_plugins")), srv
 }
 
 func writeJSONOK(w http.ResponseWriter, data any) {

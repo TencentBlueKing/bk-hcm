@@ -152,6 +152,9 @@ func (req *ExecuteReq) Validate() error {
 	if req.PriorState == nil && req.Config == nil {
 		return errors.New("prior_state and config cannot both be nil")
 	}
+	if req.PriorState != nil && len(req.PriorState) == 0 {
+		return errors.New("prior_state cannot be empty")
+	}
 	if err := validateRecompute(req.Recompute); err != nil {
 		return err
 	}
@@ -245,6 +248,9 @@ func (req *PlanReq) Validate() error {
 	}
 	if req.PriorState == nil && req.Config == nil {
 		return errors.New("prior_state and config cannot both be nil")
+	}
+	if req.PriorState != nil && len(req.PriorState) == 0 {
+		return errors.New("prior_state cannot be empty")
 	}
 	if err := validateRecompute(req.Recompute); err != nil {
 		return err

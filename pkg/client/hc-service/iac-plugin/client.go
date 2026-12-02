@@ -58,73 +58,73 @@ func (c *Client) UpdateHTTP(kt *kit.Kit, req *proto.HTTPUpdateReq) (*proto.HTTPP
 		"/http/update")
 }
 
-// Health calls GET /iac_plugins/health to probe plugin liveness and return plugin_version.
+// Health calls GET /health to probe plugin liveness and return plugin_version.
 func (c *Client) Health(kt *kit.Kit, pluginName string) (*proto.HealthResult, error) {
 	params := map[string]string{"plugin": pluginName}
-	return requestGetWithParams[proto.HealthResult](c.client, kt, "/iac_plugins/health", params)
+	return requestGetWithParams[proto.HealthResult](c.client, kt, "/health", params)
 }
 
-// GetSchema calls GET /iac_plugins/schema to retrieve plugin schema from cache/DB.
+// GetSchema calls GET /schema to retrieve plugin schema from cache/DB.
 func (c *Client) GetSchema(kt *kit.Kit, pluginName, pluginVersion string) (*coreplugin.PluginSchema, error) {
 	params := map[string]string{"plugin": pluginName}
 	if pluginVersion != "" {
 		params["plugin_version"] = pluginVersion
 	}
-	return requestGetWithParams[coreplugin.PluginSchema](c.client, kt, "/iac_plugins/schema", params)
+	return requestGetWithParams[coreplugin.PluginSchema](c.client, kt, "/schema", params)
 }
 
-// Execute calls POST /iac_plugins/execute to create, update, or delete a single resource.
+// Execute calls POST /execute to create, update, or delete a single resource.
 func (c *Client) Execute(kt *kit.Kit, req *proto.ExecuteReq) (*proto.ExecuteResult, error) {
 	return common.Request[proto.ExecuteReq, proto.ExecuteResult](
-		c.client, rest.POST, kt, req, "/iac_plugins/execute")
+		c.client, rest.POST, kt, req, "/execute")
 }
 
-// GetResult calls POST /iac_plugins/result to query the current execution result of an async Execute.
+// GetResult calls POST /result to query the current execution result of an async Execute.
 func (c *Client) GetResult(kt *kit.Kit, req *proto.GetResultReq) (*proto.ExecuteResult, error) {
 	return common.Request[proto.GetResultReq, proto.ExecuteResult](
-		c.client, rest.POST, kt, req, "/iac_plugins/result")
+		c.client, rest.POST, kt, req, "/result")
 }
 
-// Stop calls POST /iac_plugins/stop to stop an in-progress async Execute.
+// Stop calls POST /stop to stop an in-progress async Execute.
 func (c *Client) Stop(kt *kit.Kit, req *proto.StopReq) (*proto.ExecuteResult, error) {
 	return common.Request[proto.StopReq, proto.ExecuteResult](
-		c.client, rest.POST, kt, req, "/iac_plugins/stop")
+		c.client, rest.POST, kt, req, "/stop")
 }
 
-// Plan calls POST /iac_plugins/plan to preview resource changes without modifying external state.
+// Plan calls POST /plan to preview resource changes without modifying external state.
 func (c *Client) Plan(kt *kit.Kit, req *proto.PlanReq) (*proto.PlanResult, error) {
 	return common.Request[proto.PlanReq, proto.PlanResult](
-		c.client, rest.POST, kt, req, "/iac_plugins/plan")
+		c.client, rest.POST, kt, req, "/plan")
 }
 
-// Validate calls POST /iac_plugins/validate to validate user configuration against plugin rules.
+// Validate calls POST /validate to validate user configuration against plugin rules.
 func (c *Client) Validate(kt *kit.Kit, req *proto.ValidateReq) (*proto.ValidateResult, error) {
 	return common.Request[proto.ValidateReq, proto.ValidateResult](
-		c.client, rest.POST, kt, req, "/iac_plugins/validate")
+		c.client, rest.POST, kt, req, "/validate")
 }
 
-// Import calls POST /iac_plugins/import to import an existing external resource by import_id.
+// Import calls POST /import to import an existing external resource by import_id.
 func (c *Client) Import(kt *kit.Kit, req *proto.ImportReq) (*proto.StateResult, error) {
 	return common.Request[proto.ImportReq, proto.StateResult](
-		c.client, rest.POST, kt, req, "/iac_plugins/import")
+		c.client, rest.POST, kt, req, "/import")
 }
 
-// Refresh calls POST /iac_plugins/refresh to refresh external resource state using saved state.
+// Refresh calls POST /refresh to refresh external resource state using saved state.
 func (c *Client) Refresh(kt *kit.Kit, req *proto.RefreshReq) (*proto.StateResult, error) {
 	return common.Request[proto.RefreshReq, proto.StateResult](
-		c.client, rest.POST, kt, req, "/iac_plugins/refresh")
+		c.client, rest.POST, kt, req, "/refresh")
 }
 
-// ReadData calls POST /iac_plugins/read_data to query a read-only data source.
+// ReadData calls POST /read_data to query a read-only data source.
 func (c *Client) ReadData(kt *kit.Kit, req *proto.ReadDataReq) (*proto.ReadDataResult, error) {
 	return common.Request[proto.ReadDataReq, proto.ReadDataResult](
-		c.client, rest.POST, kt, req, "/iac_plugins/read_data")
+		c.client, rest.POST, kt, req, "/read_data")
 }
 
-// List calls POST /iac_plugins/list to paginate resource items under the plugin instance scope.
+// List calls POST /list to paginate resource items under the plugin instance scope.
 func (c *Client) List(kt *kit.Kit, req *proto.ListReq) (*proto.ListResult, error) {
 	return common.Request[proto.ListReq, proto.ListResult](
-		c.client, rest.POST, kt, req, "/iac_plugins/list")
+		c.client, rest.POST, kt, req, "/list")
 }
 
 func requestGetWithParams[R any](cli rest.ClientInterface, kt *kit.Kit, subPath string,

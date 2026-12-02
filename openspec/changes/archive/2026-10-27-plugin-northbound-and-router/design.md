@@ -7,7 +7,7 @@
 2. **插件 Schema 管理与缓存**：`cmd/hc-service/logics/plugin/schema` 已提供 `SchemaManager.GetSchema(kt, coreplugin.PluginInfo)`，内置 `SchemaCache`（支持进程内懒加载、`singleflight` 防击穿、滑动 TTL 与 `schema_hash` 轻量比对）。
 3. **插件实例管理与同构合并**：`cmd/hc-service/logics/plugin/instance` 已提供 `PluginInstanceManager.GetPluginInstance(kt, id)`，内部查询 `data-service` `IacPluginInstance`（其中 `SecretAttrs` 的标量叶子已由 `data-service` 自动 AES 解密），并通过 `mergeInstanceProperties(raw.Attrs, raw.SecretAttrs)` 将同构的普通属性树与敏感属性树深度合并还原为完整明文 `PluginInstance.Properties`。
 4. **南向 HTTP 客户端与 RSA-OAEP 加密器**：`pkg/thirdparty/api-gateway/plugin` 已提供 `NewLaunchConfigEncryptor`（3072 位以上 RSA-OAEP with SHA-256 加密生成 Base64 `launch_config`）与 `plugin.NewClient`（11 个南向 HTTP 接口客户端）。
-5. **`hc-service` HTTP 插件服务与路由挂载**：`cmd/hc-service/logics/iac-plugin/http-plugin` 已承载 HTTP 插件注册/升级/修改/巡检并维护 `pluginCliMap sync.Map`；`cmd/hc-service/service/service.go` 中 `ws.Path("/api/v1/hc")`，`cmd/hc-service/service/iac-plugin/service.go` 通过 `rest.NewHandler()` 注册 `/iac_plugins/...` 子路径，并在 `pkg/client/hc-service/client.go` 中以 `/api/v1/hc` 为前缀构造 `IaCPlugin` Client。
+5. **`hc-service` HTTP 插件服务与路由挂载**：`cmd/hc-service/logics/iac-plugin/http-plugin` 已承载 HTTP 插件注册/升级/修改/巡检并维护 `pluginCliMap sync.Map`；`cmd/hc-service/service/service.go` 中 `ws.Path("/api/v1/hc")`，`cmd/hc-service/service/iac-plugin/service.go` 通过 `rest.NewHandler()` 注册 `/iac_plugins/...` 子路径，并在 `pkg/client/hc-service/client.go` 中以 `/api/v1/hc/iac_plugins` 为前缀构造 `IaCPlugin` Client。
 
 在此基础上，本变更补齐 `hc-service` 北向 11 个标准接口、公共运行时模型/枚举下沉、Client SDK、插件与实例路由器（`router.Service`）、支持多层嵌套块的漂移检测与 `proposed_state` 状态合成引擎以及三方 HTTP 插件加密执行通道（`httpplugin.Service`）。
 
@@ -100,10 +100,10 @@ cmd/hc-service/logics/iac-plugin/http-plugin (*httpplugin.Service)
 
 ### 2. Client SDK 路由映射（`pkg/client/hc-service/iac-plugin/client.go`）
 
-`pkg/client/hc-service/client.go` 中 `IaCPlugin` 客户端已配置基础路径 `/api/v1/hc`，因此 `iacplugin.Client` 内部相对路径统一为 `/iac_plugins/...`：
-- `Health(kt, pluginName)`：通过 `requestGetWithParams` 发送 `GET /iac_plugins/health`（Query 参数 `plugin`）
-- `GetSchema(kt, pluginName, pluginVersion)`：通过 `requestGetWithParams` 发送 `GET /iac_plugins/schema`（Query 参数 `plugin` 及非空时的 `plugin_version`）
-- 其余 9 个 `POST` 方法（`Execute`、`GetResult`、`Stop`、`Plan`、`Validate`、`Import`、`Refresh`、`ReadData`、`List`）：通过 `common.Request[Req, Resp]` 发送 `POST /iac_plugins/{execute|result|stop|plan|validate|import|refresh|read_data|list}`
+`pkg/client/hc-service/client.go` 中 `IaCPlugin` 客户端已配置基础路径 `/api/v1/hc/iac_plugins`，因此 `iacplugin.Client` 内部相对路径统一为 `/...`：
+- `Health(kt, pluginName)`：通过 `requestGetWithParams` 发送 `GET /health`（Query 参数 `plugin`）
+- `GetSchema(kt, pluginName, pluginVersion)`：通过 `requestGetWithParams` 发送 `GET /schema`（Query 参数 `plugin` 及非空时的 `plugin_version`）
+- 其余 9 个 `POST` 方法（`Execute`、`GetResult`、`Stop`、`Plan`、`Validate`、`Import`、`Refresh`、`ReadData`、`List`）：通过 `common.Request[Req, Resp]` 发送 `POST /{execute|result|stop|plan|validate|import|refresh|read_data|list}`
 
 ### 3. 路由器门控、实例同构合并复用与分发（`cmd/hc-service/logics/iac-plugin/router/router.go`）
 
@@ -128,7 +128,8 @@ cmd/hc-service/logics/iac-plugin/http-plugin (*httpplugin.Service)
 3. 若 `priorState != nil` 且 `schema.Capabilities.Refresh` 为 `true`：
    - 调用南向 `cli.Refresh(kt, &plugin.RefreshReq{TypeName: typeName, LaunchConfig: launchConfig, State: priorState})`；
    - 若南向 `Refresh` 返回 error（通信/网关失败） → 直接返回 `errf.Newf(errf.Aborted, ...)`；
-   - 若 `refreshData == nil || refreshData.State == nil`（外部对象已不存在）：
+   - 若 `refreshData == nil`（南向响应违反协议返回空 data） → 直接返回 `errf.Newf(errf.Aborted, ...)`；
+   - 若 `refreshData.State == nil`（外部对象已不存在）：
      - 当 `config == nil`（原本是删除） → **短路完成（`shortCircuit: true`）**：`Execute` 直接返回 `&ExecuteResult{Status: enumor.IaCPluginTaskStatusSucceeded, State: nil}`，`Plan` 直接返回 `&PlanResult{State: nil, ReplacePaths: []string{}}`；
      - 当 `config != nil`（原本是更新） → **转为重建（创建）**：将 `baselinePrior = nil`，后续按创建规则合成 `proposed_state` 并向南向传递 `PriorState: nil`；
    - 若 `refreshData != nil && refreshData.State != nil` → 令 `baselinePrior = refreshData.State`，并记录 `refreshedState = refreshData.State` 供后续 `Apply` 失败且未返回新状态时回填 `data.state`。
@@ -141,7 +142,7 @@ cmd/hc-service/logics/iac-plugin/http-plugin (*httpplugin.Service)
      - 顶层属性：`"bk_module_id"`；
      - Single/Group 嵌套块或 `AttributeNestedType`：`"system_disk.disk_type"`、`"network.private_ip"`；
      - List/Set 嵌套块：支持精确下标 `"data_disks[0].kms_key_id"` 或无下标通配 `"data_disks.kms_key_id"`（校验当前块 `NestingMode` 必须为列表/集合模式，下标必须为非负整数）；
-     - Map 嵌套块：支持带运行时动态 key 路径 `"labels_map.env.tag_id"`（跳过动态字典 key `"env"` 在子 Block 中继续查找）或省略动态 key 的通配路径 `"labels_map.tag_id"`；
+     - Map 嵌套块：支持带运行时动态 key 路径 `labels_map["env"].tag_id`（支持 key 含 `.` 等特殊字符）或省略动态 key 的通配路径 `"labels_map.tag_id"`；
      - 多层嵌套块：如 `"forward_balancer_ids[0].target_attribute[1].weight"`；
    - 目标属性必须存在且满足 `attr.Optional && attr.Computed`，否则立即返回 `errf.InvalidParameter`。
 2. **若 `config == nil`（删除）**：直接返回 `nil, nil`。

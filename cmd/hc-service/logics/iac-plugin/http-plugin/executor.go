@@ -189,13 +189,20 @@ func (s *Service) prepareStateChange(kt *kit.Kit, pluginRec *coreplugin.IaCPlugi
 				"refresh resource %s before change failed, err: %v", typeName, refErr)
 		}
 
-		if refreshData == nil || refreshData.State == nil {
+		if refreshData == nil {
+			logs.Errorf("refresh resource %s before change returned nil data, plugin: %s, rid: %s",
+				typeName, pluginRec.PluginName, kt.Rid)
+			return nil, "", nil, errf.Newf(errf.Aborted,
+				"refresh resource %s before change returned empty response", typeName)
+		}
+
+		if refreshData.State == nil {
 			if config == nil {
 				return cli, launchConfig, &stateChangePlan{shortCircuit: true}, nil
 			}
 			baselinePrior = nil
 		}
-		if refreshData != nil && refreshData.State != nil {
+		if refreshData.State != nil {
 			baselinePrior = refreshData.State
 			refreshedState = refreshData.State
 		}
@@ -241,6 +248,11 @@ func (s *Service) Execute(kt *kit.Kit, pluginRec *coreplugin.IaCPlugin, schema *
 			req.TypeName, pluginRec.PluginName, err, kt.Rid)
 		return nil, errf.Newf(errf.Aborted, "apply resource %s failed, err: %v", req.TypeName, err)
 	}
+	if applyData == nil {
+		logs.Errorf("apply resource %s returned nil data, plugin: %s, rid: %s",
+			req.TypeName, pluginRec.PluginName, kt.Rid)
+		return nil, errf.Newf(errf.Aborted, "apply resource %s returned empty response", req.TypeName)
+	}
 
 	state := applyData.State
 	if applyData.Status == enumor.IaCPluginTaskStatusFailed && state == nil && plan.refreshedState != nil {
@@ -285,6 +297,11 @@ func (s *Service) Plan(kt *kit.Kit, pluginRec *coreplugin.IaCPlugin, schema *cor
 			req.TypeName, pluginRec.PluginName, err, kt.Rid)
 		return nil, errf.Newf(errf.Aborted, "plan resource %s failed, err: %v", req.TypeName, err)
 	}
+	if planData == nil {
+		logs.Errorf("plan resource %s returned nil data, plugin: %s, rid: %s",
+			req.TypeName, pluginRec.PluginName, kt.Rid)
+		return nil, errf.Newf(errf.Aborted, "plan resource %s returned empty response", req.TypeName)
+	}
 
 	return &proto.PlanResult{
 		State:        planData.State,
@@ -310,6 +327,11 @@ func (s *Service) GetResult(kt *kit.Kit, pluginRec *coreplugin.IaCPlugin, proper
 		logs.Errorf("get result for resource %s apply_id %s failed, plugin: %s, err: %v, rid: %s",
 			req.TypeName, req.ApplyID, pluginRec.PluginName, err, kt.Rid)
 		return nil, errf.Newf(errf.Aborted, "get result for resource %s failed, err: %v", req.TypeName, err)
+	}
+	if data == nil {
+		logs.Errorf("get result for resource %s apply_id %s returned nil data, plugin: %s, rid: %s",
+			req.TypeName, req.ApplyID, pluginRec.PluginName, kt.Rid)
+		return nil, errf.Newf(errf.Aborted, "get result for resource %s returned empty response", req.TypeName)
 	}
 
 	return &proto.ExecuteResult{
@@ -342,6 +364,11 @@ func (s *Service) Stop(kt *kit.Kit, pluginRec *coreplugin.IaCPlugin, properties 
 			req.TypeName, req.ApplyID, pluginRec.PluginName, err, kt.Rid)
 		return nil, errf.Newf(errf.Aborted, "stop resource %s failed, err: %v", req.TypeName, err)
 	}
+	if data == nil {
+		logs.Errorf("stop resource %s apply_id %s returned nil data, plugin: %s, rid: %s",
+			req.TypeName, req.ApplyID, pluginRec.PluginName, kt.Rid)
+		return nil, errf.Newf(errf.Aborted, "stop resource %s returned empty response", req.TypeName)
+	}
 
 	return &proto.ExecuteResult{
 		Status:   data.Status,
@@ -373,6 +400,11 @@ func (s *Service) Validate(kt *kit.Kit, pluginRec *coreplugin.IaCPlugin, propert
 			req.TypeName, pluginRec.PluginName, err, kt.Rid)
 		return nil, errf.Newf(errf.Aborted, "validate type %s failed, err: %v", req.TypeName, err)
 	}
+	if data == nil {
+		logs.Errorf("validate type %s returned nil data, plugin: %s, rid: %s",
+			req.TypeName, pluginRec.PluginName, kt.Rid)
+		return nil, errf.Newf(errf.Aborted, "validate type %s returned empty response", req.TypeName)
+	}
 
 	return &proto.ValidateResult{
 		Diagnostics: data.Diagnostics,
@@ -397,6 +429,11 @@ func (s *Service) Import(kt *kit.Kit, pluginRec *coreplugin.IaCPlugin, propertie
 		logs.Errorf("import resource %s import_id %s failed, plugin: %s, err: %v, rid: %s",
 			req.TypeName, req.ImportID, pluginRec.PluginName, err, kt.Rid)
 		return nil, errf.Newf(errf.Aborted, "import resource %s failed, err: %v", req.TypeName, err)
+	}
+	if data == nil {
+		logs.Errorf("import resource %s import_id %s returned nil data, plugin: %s, rid: %s",
+			req.TypeName, req.ImportID, pluginRec.PluginName, kt.Rid)
+		return nil, errf.Newf(errf.Aborted, "import resource %s returned empty response", req.TypeName)
 	}
 
 	return &proto.StateResult{
@@ -425,6 +462,11 @@ func (s *Service) Refresh(kt *kit.Kit, pluginRec *coreplugin.IaCPlugin, properti
 			req.TypeName, pluginRec.PluginName, err, kt.Rid)
 		return nil, errf.Newf(errf.Aborted, "refresh resource %s failed, err: %v", req.TypeName, err)
 	}
+	if data == nil {
+		logs.Errorf("refresh resource %s returned nil data, plugin: %s, rid: %s",
+			req.TypeName, pluginRec.PluginName, kt.Rid)
+		return nil, errf.Newf(errf.Aborted, "refresh resource %s returned empty response", req.TypeName)
+	}
 
 	return &proto.StateResult{
 		State:    data.State,
@@ -452,6 +494,11 @@ func (s *Service) ReadData(kt *kit.Kit, pluginRec *coreplugin.IaCPlugin, propert
 			req.TypeName, pluginRec.PluginName, err, kt.Rid)
 		return nil, errf.Newf(errf.Aborted, "read_data %s failed, err: %v", req.TypeName, err)
 	}
+	if data == nil {
+		logs.Errorf("read_data %s returned nil data, plugin: %s, rid: %s",
+			req.TypeName, pluginRec.PluginName, kt.Rid)
+		return nil, errf.Newf(errf.Aborted, "read_data %s returned empty response", req.TypeName)
+	}
 
 	return &proto.ReadDataResult{
 		State: data.State,
@@ -478,6 +525,11 @@ func (s *Service) List(kt *kit.Kit, pluginRec *coreplugin.IaCPlugin, properties 
 		logs.Errorf("list resource %s failed, plugin: %s, err: %v, rid: %s",
 			req.TypeName, pluginRec.PluginName, err, kt.Rid)
 		return nil, errf.Newf(errf.Aborted, "list resource %s failed, err: %v", req.TypeName, err)
+	}
+	if data == nil {
+		logs.Errorf("list resource %s returned nil data, plugin: %s, rid: %s",
+			req.TypeName, pluginRec.PluginName, kt.Rid)
+		return nil, errf.Newf(errf.Aborted, "list resource %s returned empty response", req.TypeName)
 	}
 
 	return data, nil
