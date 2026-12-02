@@ -1,31 +1,38 @@
 <script lang="ts" setup>
-import { useRouter, type RouteLocationRaw } from 'vue-router';
+import { computed } from 'vue';
+import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import Cookies from 'js-cookie';
 import { jsonp } from '@/http';
 import { LANGUAGE_TYPE } from '@/common/constant';
-import { getMenus, type IMenu } from '@/common/menu-service';
+import { getCurrentTopMenu, getVisibleMenus, type IMenu } from '@/common/menu-service';
 import { useUserStore } from '@/store';
+import { useAuthStore } from '@/store/auth';
 import { gotoLoginPage } from '@/utils/login-helper';
 import ReleaseNote from '@/components/release-note/index.vue';
 
 const { BK_COMPONENT_API_URL, BK_DOMAIN } = window.PROJECT_CONFIG;
 
 const { t } = useI18n();
+const route = useRoute();
 const router = useRouter();
 const userStore = useUserStore();
+const authStore = useAuthStore();
 
 const LANG_COOKIE_NAME = 'blueking_language';
 
 const language = Cookies.get(LANG_COOKIE_NAME) || LANGUAGE_TYPE.zh_cn;
 
-// 声明了 route 的一级菜单是跳转入口：链到其它一级菜单下的页面，自身不高亮
+// 有 route 时链到指定页面。高亮按当前一级菜单，工作台和服务请求不能靠路由嵌套区分
 const getNavTarget = (nav: IMenu) => nav.route?.name ?? nav.id;
 
-// 一级菜单对应的路由不存在时只隐藏该项
-const menus = getMenus().filter((menu) => router.hasRoute(getNavTarget(menu)));
+// 通用显隐：过滤 visibility / 路由存在 / 视图权限，二级菜单全部不可见时隐藏对应一级菜单
+const menus = computed(() => getVisibleMenus((name) => router.hasRoute(name), authStore));
 
 const getNavLink = (nav: IMenu): RouteLocationRaw => ({ name: getNavTarget(nav) });
+
+// 工作台与服务请求共用 /service，不能靠路由嵌套判断高亮
+const isNavActive = (nav: IMenu) => getCurrentTopMenu(route)?.id === nav.id;
 
 // 写到蓝鲸统一域名，与其它蓝鲸系统共用语言设置（#1897 用的 BK_HCM_DOMAIN 已在 #1647 改名为 BK_DOMAIN）
 const handleChangeLang = async (lang: string) => {
@@ -62,8 +69,9 @@ const handleLogout = () => {
         :key="nav.id"
         class="header-nav-link"
         :to="getNavLink(nav)"
-        :active-class="nav.route ? '' : undefined"
-        :exact-active-class="nav.route ? '' : undefined"
+        :class="{ 'router-link-active': isNavActive(nav) }"
+        active-class=""
+        exact-active-class=""
       >
         {{ t(nav.i18n) }}
       </RouterLink>
@@ -108,17 +116,32 @@ const handleLogout = () => {
 <style lang="scss" scoped>
 .hcm-header {
   width: 100%;
+
+  // 允许在 bk-navigation 的 header 容器里收缩，否则窄屏时整条顶栏被撑开
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 16px;
 }
 
+// 一级菜单按内容自适应：项多了横向滚动，不换行、不挤压右侧工具区，
+// 宽度不再依赖一级菜单数量（原先靠 html/body 的 980px 兜底，加菜单就会被压到换行）
 .header-nav {
   display: flex;
   gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 .header-nav-link {
+  flex: 0 0 auto;
+  white-space: nowrap;
   color: #96a2b9;
   font-size: 14px;
   padding: 0 16px;
@@ -131,6 +154,8 @@ const handleLogout = () => {
 }
 
 .header-end {
+  // 右侧工具区固定宽度，永远不参与压缩
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 24px;
@@ -158,5 +183,20 @@ const handleLogout = () => {
 .lang-icon {
   padding-right: 5px;
   font-size: 16px;
+}
+
+// 窄屏紧凑模式：一级菜单收窄内边距，尽量不触发横向滚动（html/body 兜底仍为 980px）
+@media (width <= 1280px) {
+  .header-nav {
+    gap: 4px;
+  }
+
+  .header-nav-link {
+    padding: 0 10px;
+  }
+
+  .header-end {
+    gap: 16px;
+  }
 }
 </style>

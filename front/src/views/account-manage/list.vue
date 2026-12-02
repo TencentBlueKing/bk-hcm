@@ -27,7 +27,6 @@ const { t } = useI18n();
 const accountStore = useAccountStore();
 const { getNameFromBusinessMap } = useBusinessMapStore();
 
-// TODO(菜单整合三期)：迁至工作台后按 PR 不展示资源账号（账号类型去掉资源账号、请求追加 type neq resource）
 const searchData = [
   { name: t('名称'), id: 'name' },
   { name: t('账号类型'), id: 'type', children: ACCOUNT_TYPES },
