@@ -1,5 +1,6 @@
-import type { RouteLocationNormalizedLoaded, RouteRecordRaw } from 'vue-router';
+import type { RouteLocationNormalizedLoaded, RouteRecordName, RouteRecordRaw } from 'vue-router';
 import i18n from '@/language/i18n';
+import { isMenuIdAuthorized, type IViewAuthChecker } from '@/constants/view-auth';
 import {
   MENU_BUSINESS,
   MENU_BUSINESS_CERT_MANAGEMENT,
@@ -18,11 +19,12 @@ import {
   MENU_BUSINESS_TICKET_MANAGEMENT,
   MENU_BUSINESS_VPC_MANAGEMENT,
   MENU_SERVICE,
-  MENU_SERVICE_PERMISSION_POLICY,
   MENU_SERVICE_REQUEST,
+  MENU_SERVICE_TICKET_DETAILS,
   MENU_SERVICE_TICKET_MANAGEMENT,
   MENU_RESOURCE,
-  MENU_SERVICE_ACCOUNT_MANAGEMENT,
+  MENU_RESOURCE_ACCOUNT_MANAGEMENT,
+  MENU_RESOURCE_VENDOR_CONFIG,
   MENU_RESOURCE_MANAGE,
   MENU_RESOURCE_OPERATION_LOG,
   MENU_RESOURCE_RECYCLEBIN,
@@ -35,7 +37,7 @@ import { businessViews, resourceViews, serviceViews } from '@/views';
 
 /**
  * 菜单定义，与路由解耦：菜单只按 name 引用路由，显示名、图标、分组、显隐归菜单。
- * 一级菜单 id 即顶层路由 name，页面所属一级菜单按 route.matched[0].name 判定。
+ * 顶栏高亮与侧栏看 getCurrentTopMenu：多数页面用 matched[0]，单据管理归服务请求。
  */
 export interface IMenu {
   id: symbol | string;
@@ -165,22 +167,18 @@ const businessMenus: IMenu[] = [
   },
 ];
 
-// 工作台复用 service 视图：个人事务放单据管理、账号管理；公共事务放机房裁撤（B 线）/ 资源选型 / 权限策略库
-const serviceMenus: IMenu[] = [
+// 服务请求侧栏：单据管理仍在 /service/ticket，但个人权限页面不进工作台
+const serviceRequestMenus: IMenu[] = [
   {
     id: MENU_SERVICE_TICKET_MANAGEMENT,
     i18n: t('单据管理'),
-    group: '个人事务',
-    groupIcon: 'bkhcm-icon-user-8',
+    icon: 'bkhcm-icon-my-apply',
     route: getMenuRoute(serviceViews, MENU_SERVICE_TICKET_MANAGEMENT),
   },
-  // 产品定义：账号管理归「个人事务」，与单据管理同组
-  {
-    id: MENU_SERVICE_ACCOUNT_MANAGEMENT,
-    i18n: '账号管理',
-    group: '个人事务',
-    route: getMenuRoute(serviceViews, MENU_SERVICE_ACCOUNT_MANAGEMENT),
-  },
+];
+
+// 工作台：公共事务当前仅保留资源选型（受开关控制，全部二级菜单隐藏时一级菜单自动隐藏）
+const workbenchMenus: IMenu[] = [
   {
     id: MENU_SCHEME,
     i18n: '资源选型',
@@ -188,13 +186,6 @@ const serviceMenus: IMenu[] = [
     groupIcon: 'bkhcm-icon-user-8',
     visibility: () => ENABLE_CLOUD_SELECTION === 'true',
     route: getMenuRoute(serviceViews, MENU_SCHEME),
-  },
-  // 权限策略库过渡放在这里，四期随服务请求一起迁
-  {
-    id: MENU_SERVICE_PERMISSION_POLICY,
-    i18n: t('权限策略库'),
-    group: '公共事务',
-    route: getMenuRoute(serviceViews, MENU_SERVICE_PERMISSION_POLICY),
   },
 ];
 
@@ -209,10 +200,22 @@ const resourceMenus: IMenu[] = [
     route: getMenuRoute(resourceViews, MENU_RESOURCE_MANAGE),
   },
   {
+    id: MENU_RESOURCE_ACCOUNT_MANAGEMENT,
+    i18n: '账号管理',
+    group: '云资源',
+    route: getMenuRoute(resourceViews, MENU_RESOURCE_ACCOUNT_MANAGEMENT),
+  },
+  {
     id: MENU_RESOURCE_RECYCLEBIN,
     i18n: '回收管理',
     group: '云资源',
     route: getMenuRoute(resourceViews, MENU_RESOURCE_RECYCLEBIN),
+  },
+  {
+    id: MENU_RESOURCE_VENDOR_CONFIG,
+    i18n: t('云厂商配置'),
+    group: '云资源',
+    route: getMenuRoute(resourceViews, MENU_RESOURCE_VENDOR_CONFIG),
   },
   {
     id: MENU_BILL_ROOT_ACCOUNT,
@@ -244,18 +247,27 @@ const resourceMenus: IMenu[] = [
   },
 ];
 
-// 不声明 menu 的一级菜单不显示侧栏
+// 不声明 menu 的一级菜单不显示侧栏；声明了 menu 但二级菜单全部隐藏时，一级菜单也不显示
 const menus: IMenu[] = [
   { id: MENU_BUSINESS, i18n: '业务资源', menu: businessMenus },
-  { id: MENU_SERVICE, i18n: '工作台', menu: serviceMenus },
-  // 服务请求只做跳转（跳工作台的单据管理），自身没有侧栏，四期连入口一并删除
+  {
+    id: MENU_SERVICE,
+    i18n: '工作台',
+    menu: workbenchMenus,
+    // /service 父路由仍重定向到单据管理，工作台默认入口落到资源选型
+    route: getMenuRoute(serviceViews, MENU_SCHEME),
+  },
   {
     id: MENU_SERVICE_REQUEST,
     i18n: '服务请求',
+    menu: serviceRequestMenus,
     route: getMenuRoute(serviceViews, MENU_SERVICE_TICKET_MANAGEMENT),
   },
   { id: MENU_RESOURCE, i18n: '资源运营', menu: resourceMenus },
 ];
+
+// 受控菜单是否可见：单页菜单看自身 viewId，容器菜单按 menuId 关联视图 OR 聚合
+export const isMenuAuthorized = (menu: IMenu, authStore: IViewAuthChecker) => isMenuIdAuthorized(menu.id, authStore);
 
 const filter = (items: IMenu[]): IMenu[] =>
   items
@@ -269,10 +281,48 @@ const filter = (items: IMenu[]): IMenu[] =>
 export const getMenus = () => filter(menus);
 
 /**
- * 当前页面所属的一级菜单（顶栏激活与侧栏）。一级菜单本身不按 visibility 过滤：
- * 开关只作用于顶栏入口，直接访问地址时侧栏照常显示。
+ * 通用顶栏可见菜单：结合 visibility、路由注册与视图权限过滤。
+ * 声明了二级菜单（menu）的一级菜单，若过滤后无任何可见二级菜单，则整个一级菜单不显示。
  */
+export const getVisibleMenus = (hasRoute: (name: RouteRecordName) => boolean, authStore: IViewAuthChecker): IMenu[] =>
+  filter(menus).reduce<IMenu[]>((acc, top) => {
+    if (Array.isArray(top.menu)) {
+      const visibleChildren = top.menu.filter(
+        (child) => Boolean(child.route?.name) && hasRoute(child.route!.name!) && isMenuAuthorized(child, authStore),
+      );
+      if (!visibleChildren.length) return acc;
+
+      let resolvedRoute: IMenu['route'];
+      if (top.route?.name) {
+        const isTargetVisible = visibleChildren.some((child) => child.route?.name === top.route?.name);
+        resolvedRoute = isTargetVisible ? top.route : visibleChildren[0].route;
+      }
+      const target = resolvedRoute?.name ?? top.id;
+      if (!hasRoute(target)) return acc;
+
+      acc.push({ ...top, ...(resolvedRoute ? { route: resolvedRoute } : {}), menu: visibleChildren });
+      return acc;
+    }
+
+    const target = top.route?.name ?? top.id;
+    if (!hasRoute(target) || !isMenuAuthorized(top, authStore)) return acc;
+    acc.push(top);
+    return acc;
+  }, []);
+
+/**
+ * 当前页面所属的一级菜单（顶栏激活与侧栏）。
+ * 单据管理与工作台都挂在 /service 下，matched[0] 都是工作台；单据页改按页面归到服务请求。
+ */
+const isServiceRequestRoute = (key: unknown) =>
+  key === MENU_SERVICE_TICKET_MANAGEMENT || key === MENU_SERVICE_TICKET_DETAILS;
+
+const resolveTopMenuId = (route: RouteLocationNormalizedLoaded) => {
+  if (isServiceRequestRoute(route.name) || isServiceRequestRoute(route.meta.activeKey)) return MENU_SERVICE_REQUEST;
+  return route.matched[0]?.name;
+};
+
 export const getCurrentTopMenu = (route: RouteLocationNormalizedLoaded) => {
-  const top = menus.find((item) => item.id === route.matched[0]?.name);
+  const top = menus.find((item) => item.id === resolveTopMenuId(route));
   return top && { ...top, menu: filter(top.menu ?? []) };
 };

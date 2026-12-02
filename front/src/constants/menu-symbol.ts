@@ -50,7 +50,7 @@ export const MENU_BUSINESS_APPLY_CLB = Symbol('menu_business_apply_clb');
  * 工作台（复用 service 视图）
  */
 export const MENU_SERVICE = Symbol('menu_service');
-// 顶栏「服务请求」过渡入口，四期删除服务请求时一并删除
+// 顶栏「服务请求」。单据管理仍走 /service/ticket，侧栏按页面归到这个入口，它不是 /service 的路由 name
 export const MENU_SERVICE_REQUEST = Symbol('menu_service_request');
 export const MENU_SERVICE_HOST_APPLICATION = Symbol('menu_service_host_application');
 export const MENU_SERVICE_HOST_RECYCLE_ENTRY = Symbol('menu_service_host_recycle_entry');
@@ -90,12 +90,12 @@ export const MENU_BUSINESS_TICKET_MANAGEMENT = Symbol('menu_business_ticket_mana
 export const MENU_BUSINESS_TICKET_DETAILS = Symbol('menu_business_ticket_details');
 
 /**
- * 账号管理（工作台 → 公共事务）
+ * 账号管理（资源运营 → 云资源）
  */
-export const MENU_SERVICE_ACCOUNT_MANAGEMENT = Symbol('menu_service_account_management');
-export const MENU_SERVICE_ACCOUNT_CHECK_IN = Symbol('menu_service_account_check_in');
-export const MENU_SERVICE_ACCOUNT_DETAIL = Symbol('menu_service_account_detail');
-export const MENU_SERVICE_ACCOUNT_DETAIL_BASIC = Symbol('menu_service_account_detail_basic');
+export const MENU_RESOURCE_ACCOUNT_MANAGEMENT = Symbol('menu_resource_account_management');
+export const MENU_RESOURCE_ACCOUNT_CHECK_IN = Symbol('menu_resource_account_check_in');
+export const MENU_RESOURCE_ACCOUNT_DETAIL = Symbol('menu_resource_account_detail');
+export const MENU_RESOURCE_ACCOUNT_DETAIL_BASIC = Symbol('menu_resource_account_detail_basic');
 
 /**
  * 云账号管理
@@ -104,9 +104,10 @@ export const MENU_BUSINESS_CLOUD_ACCOUNT = Symbol('menu_business_cloud_account')
 export const MENU_BUSINESS_CLOUD_ACCOUNT_DETAILS = Symbol('menu_business_cloud_account_details');
 
 /**
- * 权限策略库管理
+ * 云厂商配置（资源运营 → 云资源）
  */
-export const MENU_SERVICE_PERMISSION_POLICY = Symbol('menu_service_permission_policy');
+export const MENU_RESOURCE_VENDOR_CONFIG = Symbol('menu_resource_vendor_config');
+export const MENU_RESOURCE_PERMISSION_POLICY = Symbol('menu_resource_permission_policy');
 
 /**
  * 账单与账号（一级菜单「资源运营」）

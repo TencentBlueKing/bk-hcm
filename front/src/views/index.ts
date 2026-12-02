@@ -15,7 +15,7 @@ import { ticketRoutes, ticketRoutesBiz } from '@/views/ticket/route-config';
 import { operationLogBiz, operationLogRsc } from '@/views/operation-log/route-config';
 import task from '@/views/task/route-config';
 import cloudAccountManage from '@/views/cloud-account-manage/route-config';
-import { permissionPolicyRoutes } from '@/views/cloud-account-manage/permission-policy/route-config';
+import vendorConfig from '@/views/vendor-config/route-config';
 import scheme from '@/views/scheme/route-config';
 import resourceManage from '@/views/resource-manage/route-config';
 import { recyclebinBiz, recyclebinRsc } from '@/views/recyclebin/route-config';
@@ -76,17 +76,13 @@ export const businessViews = injectStatusComponents(
   ],
   statusBusiness,
 );
-// 工作台（MENU_SERVICE）：视图级汇总放在这里，不额外建 views/service/route-config.ts——
-// 该约定只给真实页面模块（ticket / scheme / account-manage 各自有 route-config）
-export const serviceViews = injectStatusComponents([
-  ...ticketRoutes,
-  ...permissionPolicyRoutes,
-  ...scheme,
-  ...accountManageRsc,
-]);
+// 工作台与服务请求共用 /service：ticket（服务请求）与 scheme（工作台）在 serviceViews
+export const serviceViews = injectStatusComponents([...ticketRoutes, ...scheme]);
 export const resourceViews = injectStatusComponents([
   ...resourceManage,
+  ...accountManageRsc,
   ...recyclebinRsc,
+  ...vendorConfig,
   ...operationLogRsc,
   ...billAccountManage,
   ...billManage,

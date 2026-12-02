@@ -9,6 +9,8 @@ import {
 } from '@/constants/menu-symbol';
 import { AUTH_CREATE_CLOUD_SELECTION_SCHEME, AUTH_FIND_CLOUD_SELECTION_SCHEME } from '@/constants/auth-symbols';
 
+const isCloudSelectionEnabled = () => window.PROJECT_CONFIG.ENABLE_CLOUD_SELECTION === 'true';
+
 export default [
   {
     name: MENU_SCHEME,
@@ -17,6 +19,7 @@ export default [
     redirect: { name: MENU_SCHEME_RECOMMENDATION },
     meta: {
       ...new Meta({
+        available: isCloudSelectionEnabled,
         owner: MENU_SERVICE,
         activeKey: MENU_SCHEME,
         menu: {

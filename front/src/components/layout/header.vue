@@ -1,59 +1,38 @@
 <script lang="ts" setup>
-import { useRouter, type RouteLocationRaw } from 'vue-router';
+import { computed } from 'vue';
+import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import Cookies from 'js-cookie';
 import { jsonp } from '@/http';
 import { LANGUAGE_TYPE } from '@/common/constant';
-import { Message } from 'bkui-vue';
-import { getMenus, type IMenu } from '@/common/menu-service';
-import { MENU_SERVICE_REQUEST } from '@/constants/menu-symbol';
+import { getCurrentTopMenu, getVisibleMenus, type IMenu } from '@/common/menu-service';
 import { useUserStore } from '@/store';
+import { useAuthStore } from '@/store/auth';
 import { gotoLoginPage } from '@/utils/login-helper';
 import ReleaseNote from '@/components/release-note/index.vue';
 
 const { BK_COMPONENT_API_URL, BK_DOMAIN } = window.PROJECT_CONFIG;
 
 const { t } = useI18n();
+const route = useRoute();
 const router = useRouter();
 const userStore = useUserStore();
+const authStore = useAuthStore();
 
 const LANG_COOKIE_NAME = 'blueking_language';
 
 const language = Cookies.get(LANG_COOKIE_NAME) || LANGUAGE_TYPE.zh_cn;
 
-// 声明了 route 的一级菜单是跳转入口：链到其它一级菜单下的页面，自身不高亮
+// 有 route 时链到指定页面。高亮按当前一级菜单，工作台和服务请求不能靠路由嵌套区分
 const getNavTarget = (nav: IMenu) => nav.route?.name ?? nav.id;
 
-// 一级菜单对应的路由不存在时只隐藏该项
-const menus = getMenus().filter((menu) => router.hasRoute(getNavTarget(menu)));
+// 通用显隐：过滤 visibility / 路由存在 / 视图权限，二级菜单全部不可见时隐藏对应一级菜单
+const menus = computed(() => getVisibleMenus((name) => router.hasRoute(name), authStore));
 
 const getNavLink = (nav: IMenu): RouteLocationRaw => ({ name: getNavTarget(nav) });
 
-// 跳转型过渡入口：点击时（含已在目标页的重复导航）都用 Message 提示迁移去向。
-// 原生 click 每次点击都会触发，入口下线时连同对应提示一并清理。
-// bkui 的 Message 没有 close/closeAll 之类的实例控制 API（内部 id 也由组件自己生成），
-// 所以用 onClose 复位标记，保证连续点击时同屏只保留一条提示
-const migrationTips = new Map<symbol | string, string>([
-  [MENU_SERVICE_REQUEST, '「服务请求」已迁移至 「工作台」，原入口将于上线后 2 周下线'],
-]);
-
-let isMigrationMessageShowing = false;
-
-const handleNavClick = (nav: IMenu) => {
-  const tip = migrationTips.get(nav.id);
-  if (!tip || isMigrationMessageShowing) return;
-  isMigrationMessageShowing = true;
-  Message({
-    theme: 'primary',
-    // 默认宽度写死 560px 会折行：auto + min-width: max-content 让文案保持单行
-    width: 'auto',
-    minWidth: 'max-content',
-    message: tip,
-    onClose: () => {
-      isMigrationMessageShowing = false;
-    },
-  });
-};
+// 工作台与服务请求共用 /service，不能靠路由嵌套判断高亮
+const isNavActive = (nav: IMenu) => getCurrentTopMenu(route)?.id === nav.id;
 
 // 写到蓝鲸统一域名，与其它蓝鲸系统共用语言设置（#1897 用的 BK_HCM_DOMAIN 已在 #1647 改名为 BK_DOMAIN）
 const handleChangeLang = async (lang: string) => {
@@ -90,9 +69,9 @@ const handleLogout = () => {
         :key="nav.id"
         class="header-nav-link"
         :to="getNavLink(nav)"
-        :active-class="nav.route ? '' : undefined"
-        :exact-active-class="nav.route ? '' : undefined"
-        @click="handleNavClick(nav)"
+        :class="{ 'router-link-active': isNavActive(nav) }"
+        active-class=""
+        exact-active-class=""
       >
         {{ t(nav.i18n) }}
       </RouterLink>

@@ -18,6 +18,7 @@ import { businessViews, resourceViews, serviceViews } from '@/views';
 import { resourceManageLegacy, resourceDetailLegacy } from '@/views/resource-manage/route-config';
 import { recyclebinRscLegacy } from '@/views/recyclebin/route-config';
 import { accountManageLegacy } from '@/views/account-manage/route-config';
+import { vendorConfigLegacy } from '@/views/vendor-config/route-config';
 import { operationLogRscLegacy } from '@/views/operation-log/route-config';
 import { billLegacy } from '@/views/bill/route-config';
 import { before as businessBeforeInterceptor } from './business-interceptor';
@@ -66,6 +67,7 @@ const routes: RouteRecordRaw[] = [
   ...recyclebinRscLegacy,
   ...operationLogRscLegacy,
   ...accountManageLegacy,
+  ...vendorConfigLegacy,
   ...billLegacy,
   {
     path: '/',
@@ -94,10 +96,12 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
     to.meta.view = 'default';
     to.meta.errorMessage = '';
 
-    // 3. 检查 available（功能是否开放）
-    const { available } = to.meta;
-    const isAvailable = typeof available === 'function' ? available(to) : available;
-    if (isAvailable === false) {
+    // 3. 检查 available（功能是否开放）：遍历 matched 避免子路由 new Meta() 默认 available=true 覆盖父路由配置
+    const isAvailable = to.matched.every((record) => {
+      const { available } = record.meta;
+      return (typeof available === 'function' ? available(to) : available) !== false;
+    });
+    if (!isAvailable) {
       to.meta.view = 'notFound';
       next();
       return;
