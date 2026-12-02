@@ -25,10 +25,29 @@ import (
 
 	pluginschema "hcm/cmd/hc-service/logics/iac-plugin/schema"
 	"hcm/pkg/criteria/errf"
+	"hcm/pkg/tools/maps"
 
 	tfjson "github.com/hashicorp/terraform-json"
 	"github.com/zclconf/go-cty/cty"
 )
+
+// MergeAndValidateProviderConfig 将北向传入的 providerConfig 按顶层键覆盖合并到实例属性，并按 Provider Schema 校验。
+// providerConfig 为空时直接返回原属性；显式传入 nil 的键会从结果中移除以清空实例默认值。
+func MergeAndValidateProviderConfig(block *tfjson.SchemaBlock, baseProps, providerConfig map[string]any) (
+	map[string]any, error) {
+
+	if len(providerConfig) == 0 {
+		return baseProps, nil
+	}
+
+	merged := maps.MapMerge(baseProps, providerConfig)
+	maps.DeleteFunc(merged, func(_ string, v any) bool { return v == nil })
+
+	if _, _, err := splitAndValidateProperties(block, merged); err != nil {
+		return nil, err
+	}
+	return merged, nil
+}
 
 // splitAndValidateProperties 基于 Provider SchemaBlock 校验 properties，并按属性敏感标记同构拆分为 attrs 与 secretAttrs。
 func splitAndValidateProperties(block *tfjson.SchemaBlock, properties map[string]any) (

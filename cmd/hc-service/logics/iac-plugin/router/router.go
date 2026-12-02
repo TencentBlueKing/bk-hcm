@@ -59,8 +59,12 @@ func New(dataCli *dataservice.Client, schemaMgr *pluginschema.SchemaManager,
 
 // Resolve validates plugin enabled state, active schema type_name and capabilities, and instance ownership
 // to construct a RouteContext.
-func (s *Service) Resolve(kt *kit.Kit, pluginName, instanceID, typeName string,
+func (s *Service) Resolve(kt *kit.Kit, commonReq proto.CommonInstanceReq,
 	op enumor.IaCPluginOperationType) (*RouteContext, error) {
+
+	pluginName := commonReq.Plugin
+	instanceID := commonReq.PluginInstanceID
+	typeName := commonReq.TypeName
 
 	latestPlugin, err := s.getEnabledLatestPlugin(kt, pluginName)
 	if err != nil {
@@ -87,6 +91,21 @@ func (s *Service) Resolve(kt *kit.Kit, pluginName, instanceID, typeName string,
 	props, err := s.getInstanceProperties(kt, pluginName, instanceID)
 	if err != nil {
 		return nil, err
+	}
+
+	if len(commonReq.ProviderConfig) > 0 {
+		if schema.ConfigSchema == nil || schema.ConfigSchema.Block == nil {
+			logs.Errorf("provider config schema block is nil, plugin: %s@%s, instance_id: %s, rid: %s",
+				pluginName, latestPlugin.PluginVersion, instanceID, kt.Rid)
+			return nil, errf.Newf(errf.Aborted, "plugin %s@%s provider config schema block is nil",
+				pluginName, latestPlugin.PluginVersion)
+		}
+		props, err = plugininst.MergeAndValidateProviderConfig(schema.ConfigSchema.Block, props, commonReq.ProviderConfig)
+		if err != nil {
+			logs.Errorf("merge and validate provider_config failed, err: %v, plugin: %s@%s, instance_id: %s, rid: %s",
+				err, pluginName, latestPlugin.PluginVersion, instanceID, kt.Rid)
+			return nil, err
+		}
 	}
 
 	return &RouteContext{
@@ -244,7 +263,7 @@ func (s *Service) Health(kt *kit.Kit, req *proto.HealthReq) (*proto.HealthResult
 
 // Execute resolves the route context and dispatches Execute by plugin protocol.
 func (s *Service) Execute(kt *kit.Kit, req *proto.ExecuteReq) (*proto.ExecuteResult, error) {
-	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationExecute)
+	routeCtx, err := s.Resolve(kt, req.CommonInstanceReq, enumor.IaCPluginOperationExecute)
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +282,7 @@ func (s *Service) Execute(kt *kit.Kit, req *proto.ExecuteReq) (*proto.ExecuteRes
 
 // Plan resolves the route context and dispatches Plan by plugin protocol.
 func (s *Service) Plan(kt *kit.Kit, req *proto.PlanReq) (*proto.PlanResult, error) {
-	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationPlan)
+	routeCtx, err := s.Resolve(kt, req.CommonInstanceReq, enumor.IaCPluginOperationPlan)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +301,7 @@ func (s *Service) Plan(kt *kit.Kit, req *proto.PlanReq) (*proto.PlanResult, erro
 
 // GetResult resolves the route context and dispatches GetResult by plugin protocol.
 func (s *Service) GetResult(kt *kit.Kit, req *proto.GetResultReq) (*proto.ExecuteResult, error) {
-	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationGetResult)
+	routeCtx, err := s.Resolve(kt, req.CommonInstanceReq, enumor.IaCPluginOperationGetResult)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +320,7 @@ func (s *Service) GetResult(kt *kit.Kit, req *proto.GetResultReq) (*proto.Execut
 
 // Stop resolves the route context and dispatches Stop by plugin protocol.
 func (s *Service) Stop(kt *kit.Kit, req *proto.StopReq) (*proto.ExecuteResult, error) {
-	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationStop)
+	routeCtx, err := s.Resolve(kt, req.CommonInstanceReq, enumor.IaCPluginOperationStop)
 	if err != nil {
 		return nil, err
 	}
@@ -320,7 +339,7 @@ func (s *Service) Stop(kt *kit.Kit, req *proto.StopReq) (*proto.ExecuteResult, e
 
 // Validate resolves the route context and dispatches Validate by plugin protocol.
 func (s *Service) Validate(kt *kit.Kit, req *proto.ValidateReq) (*proto.ValidateResult, error) {
-	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationValidate)
+	routeCtx, err := s.Resolve(kt, req.CommonInstanceReq, enumor.IaCPluginOperationValidate)
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +358,7 @@ func (s *Service) Validate(kt *kit.Kit, req *proto.ValidateReq) (*proto.Validate
 
 // Import resolves the route context and dispatches Import by plugin protocol.
 func (s *Service) Import(kt *kit.Kit, req *proto.ImportReq) (*proto.StateResult, error) {
-	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationImport)
+	routeCtx, err := s.Resolve(kt, req.CommonInstanceReq, enumor.IaCPluginOperationImport)
 	if err != nil {
 		return nil, err
 	}
@@ -358,7 +377,7 @@ func (s *Service) Import(kt *kit.Kit, req *proto.ImportReq) (*proto.StateResult,
 
 // Refresh resolves the route context and dispatches Refresh by plugin protocol.
 func (s *Service) Refresh(kt *kit.Kit, req *proto.RefreshReq) (*proto.StateResult, error) {
-	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationRefresh)
+	routeCtx, err := s.Resolve(kt, req.CommonInstanceReq, enumor.IaCPluginOperationRefresh)
 	if err != nil {
 		return nil, err
 	}
@@ -377,7 +396,7 @@ func (s *Service) Refresh(kt *kit.Kit, req *proto.RefreshReq) (*proto.StateResul
 
 // ReadData resolves the route context and dispatches ReadData by plugin protocol.
 func (s *Service) ReadData(kt *kit.Kit, req *proto.ReadDataReq) (*proto.ReadDataResult, error) {
-	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationReadData)
+	routeCtx, err := s.Resolve(kt, req.CommonInstanceReq, enumor.IaCPluginOperationReadData)
 	if err != nil {
 		return nil, err
 	}
@@ -396,7 +415,7 @@ func (s *Service) ReadData(kt *kit.Kit, req *proto.ReadDataReq) (*proto.ReadData
 
 // List resolves the route context and dispatches List by plugin protocol.
 func (s *Service) List(kt *kit.Kit, req *proto.ListReq) (*proto.ListResult, error) {
-	routeCtx, err := s.Resolve(kt, req.Plugin, req.PluginInstanceID, req.TypeName, enumor.IaCPluginOperationList)
+	routeCtx, err := s.Resolve(kt, req.CommonInstanceReq, enumor.IaCPluginOperationList)
 	if err != nil {
 		return nil, err
 	}
