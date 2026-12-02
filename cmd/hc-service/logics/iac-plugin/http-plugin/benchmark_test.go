@@ -38,6 +38,7 @@ import (
 	pluginschema "hcm/cmd/hc-service/logics/iac-plugin/schema"
 	coreplugin "hcm/pkg/api/core/plugin"
 	dataplugin "hcm/pkg/api/data-service/plugin"
+	proto "hcm/pkg/api/hc-service/iac-plugin"
 	dataservice "hcm/pkg/client/data-service"
 	"hcm/pkg/criteria/enumor"
 	"hcm/pkg/criteria/errf"
@@ -157,8 +158,10 @@ func BenchmarkNorthboundRouteAndEncrypt(b *testing.B) {
 	r, exec := setupBenchRouterAndExecutor(b, pubPEM, "tok_bench_123")
 	kt := kit.New()
 
+	commonReq := proto.CommonInstanceReq{Plugin: "bkcmdb", PluginInstanceID: "inst-1", TypeName: "bkcmdb_host"}
+
 	// Warm up SchemaCache and RSA encryptor cache.
-	warmCtx, err := r.Resolve(kt, "bkcmdb", "inst-1", "bkcmdb_host", enumor.IaCPluginOperationExecute)
+	warmCtx, err := r.Resolve(kt, commonReq, enumor.IaCPluginOperationExecute)
 	if err != nil {
 		b.Fatalf("warm up resolve failed: %v", err)
 	}
@@ -171,7 +174,7 @@ func BenchmarkNorthboundRouteAndEncrypt(b *testing.B) {
 		durations := make([]time.Duration, 0, sampleCount)
 		for i := 0; i < sampleCount; i++ {
 			start := time.Now()
-			ctx, err := r.Resolve(kt, "bkcmdb", "inst-1", "bkcmdb_host", enumor.IaCPluginOperationExecute)
+			ctx, err := r.Resolve(kt, commonReq, enumor.IaCPluginOperationExecute)
 			if err != nil {
 				b.Fatalf("resolve failed: %v", err)
 			}
@@ -191,7 +194,7 @@ func BenchmarkNorthboundRouteAndEncrypt(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		ctx, err := r.Resolve(kt, "bkcmdb", "inst-1", "bkcmdb_host", enumor.IaCPluginOperationExecute)
+		ctx, err := r.Resolve(kt, commonReq, enumor.IaCPluginOperationExecute)
 		if err != nil {
 			b.Fatalf("resolve failed: %v", err)
 		}
