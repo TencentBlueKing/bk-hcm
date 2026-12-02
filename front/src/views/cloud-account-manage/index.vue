@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, provide, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { VendorEnum } from '@/common/constant';
-import VendorSelector from './components/vendor-selector.vue';
+import VendorSelector from '@/components/vendor-selector/index.vue';
 
 // Tab面板配置
 const tabPanels = [
@@ -26,7 +26,7 @@ const tabComponents: Record<string, ReturnType<typeof defineAsyncComponent>> = {
   'secondary-account': defineAsyncComponent(() => import('./secondary-account/index.vue')),
   'tertiary-account': defineAsyncComponent(() => import('./tertiary-account/index.vue')),
   'cloud-secret': defineAsyncComponent(() => import('./cloud-secret/index.vue')),
-  'permission-policy': defineAsyncComponent(() => import('./permission-policy/index.vue')),
+  'permission-policy': defineAsyncComponent(() => import('@/views/permission-policy/entry-biz.vue')),
   'permission-template': defineAsyncComponent(() => import('./permission-template/index.vue')),
 };
 const currentComponent = computed(() => tabComponents[tabActive.value as string]);

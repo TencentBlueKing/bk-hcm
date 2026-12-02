@@ -1,9 +1,8 @@
 <script lang="ts" setup>
 import { computed, provide, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getCurrentTopMenu, toMenuKey, type IMenu } from '@/common/menu-service';
+import { getCurrentTopMenu, isMenuAuthorized, toMenuKey, type IMenu } from '@/common/menu-service';
 import { MENU_BUSINESS } from '@/constants/menu-symbol';
-import { viewAuthConfig } from '@/constants/view-auth';
 import { useAuthStore } from '@/store/auth';
 import { useMenuFavorite } from '@/hooks/use-menu-favorite';
 import { useMenuCollapse, FAVORITES_SECTION_KEY } from '@/hooks/use-menu-collapse';
@@ -19,23 +18,16 @@ const { setCollapsed, getOpenedKeys } = useMenuCollapse();
 
 const isBusiness = computed(() => route.matched[0]?.name === MENU_BUSINESS);
 
-const currentTopMenuId = computed(() => route.matched[0]?.name as symbol | undefined);
+const currentTopMenuId = computed(() => getCurrentTopMenu(route)?.id as symbol | undefined);
 const topMenuKey = computed(() => currentTopMenuId.value?.description ?? '');
 
-// 菜单 id 与 viewId 是同一个 Symbol 常量，按引用比较
-const hideMenuIds = new Set(viewAuthConfig.filter((config) => config.hideMenu).map((config) => config.viewId));
-
-// 受控菜单需权限数据已返回且有权限才显示，接口失败时不显示
-const isMenuAuthorized = (menu: IMenu) =>
-  !hideMenuIds.has(menu.id) || (authStore.isViewPermissionCached(menu.id) && authStore.hasViewPermission(menu.id));
-
 const allMenus = computed(() => (getCurrentTopMenu(route)?.menu ?? []).filter((menu) => menu.route?.name));
-const authorizedMenus = computed(() => allMenus.value.filter(isMenuAuthorized));
+const authorizedMenus = computed(() => allMenus.value.filter((menu) => isMenuAuthorized(menu, authStore)));
 
 // 失效收藏按菜单是否存在清理；无权限的只是不显示，权限恢复后收藏仍在
 const favoriteMenus = computed(() => {
   if (!currentTopMenuId.value) return [];
-  return getFavoriteMenus(currentTopMenuId.value, allMenus.value).filter(isMenuAuthorized);
+  return getFavoriteMenus(currentTopMenuId.value, allMenus.value).filter((menu) => isMenuAuthorized(menu, authStore));
 });
 const hasFavorites = computed(() => favoriteMenus.value.length > 0);
 
