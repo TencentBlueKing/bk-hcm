@@ -52,9 +52,13 @@ export const useRouteLinkBtn = (data: IDetail, meta: IMeta) => {
   });
 
   const handleClick = () => {
-    // 账号详情在资源运营 → 云资源 → 账号管理
+    // 账号详情在资源运营 → 云资源 → 账号管理。
+    // 必须用 history 模式记录来源页，否则账号详情的面包屑「返回」会落到账号列表而非来源页（如主机详情）
     if (type === TypeEnum.ACCOUNT) {
-      routerAction.redirect({ name: MENU_RESOURCE_ACCOUNT_DETAIL, params: { accountId: computedId.value } });
+      routerAction.redirect(
+        { name: MENU_RESOURCE_ACCOUNT_DETAIL, params: { accountId: computedId.value } },
+        { history: true },
+      );
       return;
     }
     const routeInfo: any = {};

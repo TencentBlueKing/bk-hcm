@@ -249,11 +249,12 @@ const bktoolTipsOptions = computed(() => {
         {{ t('关机') }}
       </bk-button>
     </hcm-auth>
-    <bk-dropdown
-      trigger="click"
-      :disabled="disabledOption || cvmInfo.stop.status.includes(detail.status)"
-      :popover-options="{ clickContentAutoHide: true }"
-    >
+    <!--
+      不把禁用条件放到 bk-dropdown 上。noPerm、authPending、资源侧详情未返回时的 bk_biz_id
+      会先 true 再 false，Popover 只在挂载且未禁用时注册关闭监听，之后启用会打开后关不掉。
+      禁用和 tooltip 留在按钮上。回收、重启的权限由各自菜单项上的 HcmAuth 拦截。
+    -->
+    <bk-dropdown trigger="click" :popover-options="{ clickContentAutoHide: true }">
       <bk-button
         v-bk-tooltips="bktoolTipsOptions || { disabled: true }"
         :disabled="disabledOption || cvmInfo.stop.status.includes(detail.status)"
