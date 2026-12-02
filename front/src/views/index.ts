@@ -11,12 +11,12 @@ import routeTable from '@/views/route-table/route-config';
 import securityGroup from '@/views/security-group/route-config';
 import { loadBalancerBiz } from '@/views/load-balancer/route-config';
 import cert from '@/views/cert/route-config';
-import { ticketRoutesBiz } from '@/views/ticket/route-config';
+import { ticketRoutes, ticketRoutesBiz } from '@/views/ticket/route-config';
 import { operationLogBiz, operationLogRsc } from '@/views/operation-log/route-config';
 import task from '@/views/task/route-config';
 import cloudAccountManage from '@/views/cloud-account-manage/route-config';
-import service from '@/router/module/service';
-import scheme from '@/router/module/scheme';
+import vendorConfig from '@/views/vendor-config/route-config';
+import scheme from '@/views/scheme/route-config';
 import resourceManage from '@/views/resource-manage/route-config';
 import { recyclebinBiz, recyclebinRsc } from '@/views/recyclebin/route-config';
 import { accountManageRsc } from '@/views/account-manage/route-config';
@@ -76,13 +76,14 @@ export const businessViews = injectStatusComponents(
   ],
   statusBusiness,
 );
-export const serviceViews = injectStatusComponents(service.flatMap((group) => group.children));
+// 工作台与服务请求共用 /service：ticket（服务请求）与 scheme（工作台）在 serviceViews
+export const serviceViews = injectStatusComponents([...ticketRoutes, ...scheme]);
 export const resourceViews = injectStatusComponents([
   ...resourceManage,
   ...accountManageRsc,
   ...recyclebinRsc,
+  ...vendorConfig,
   ...operationLogRsc,
   ...billAccountManage,
   ...billManage,
 ]);
-export const schemeViews = injectStatusComponents(scheme);

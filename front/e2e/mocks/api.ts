@@ -8,6 +8,8 @@ function ok(data: unknown): string {
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export interface MockApisOptions {
+  /** 当前视角可见账号，可包含后端遗留的内部厂商数据。 */
+  accounts?: typeof mockData.accounts;
   clusterTags?: typeof mockData.clusterTags;
   /** tags/list 直接返回 HTTP 500，模拟请求失败 */
   clusterTagsFail?: boolean;
@@ -21,6 +23,8 @@ export interface MockApisOptions {
   idleVipsDelayMs?: number;
   /** 证书列表数据，默认使用共享 mock */
   certificates?: typeof mockData.certificates;
+  /** 子网条件同步返回业务错误 */
+  subnetSyncFail?: boolean;
 }
 
 const matchCertificateRule = (cert: (typeof mockData.certificates)[number], rule: any): boolean => {
@@ -59,7 +63,10 @@ export async function mockApis(page: Page, options: MockApisOptions = {}): Promi
     } else if (pathname === '/api/v1/web/changelogs') {
       data = [{ version: 'e2e', time: '2026-01-01', is_current: true }];
     } else if (/\/api\/v1\/cloud\/accounts\/bizs\/\d+$/.test(pathname)) {
-      data = mockData.accounts;
+      data = options.accounts ?? mockData.accounts;
+    } else if (pathname.endsWith('/accounts/resources/accounts/list')) {
+      const accounts = options.accounts ?? mockData.accounts;
+      data = { details: accounts, count: accounts.length };
     } else if (/\/api\/v1\/cloud\/bizs\/\d+\/collections\/bizs$/.test(pathname)) {
       data = [];
     } else if (pathname.endsWith('/network_type')) {
@@ -107,6 +114,20 @@ export async function mockApis(page: Page, options: MockApisOptions = {}): Promi
       }
     } else if (/\/load_balancers\/clb-e2e$/.test(pathname)) {
       data = mockData.clbDetails;
+    } else if (pathname.endsWith('/subnets/list')) {
+      const page = requestBody?.page ?? {};
+      data =
+        page.count === true
+          ? { details: [], count: mockData.subnets.length }
+          : { details: mockData.subnets, count: mockData.subnets.length };
+    } else if (pathname.includes('/resources/subnet/sync_by_cond')) {
+      if (options.subnetSyncFail) {
+        return route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({ code: 2000024, message: 'conditional sync resource does not support subnet' }),
+        });
+      }
+      data = {};
     }
     return route.fulfill({
       contentType: 'application/json',

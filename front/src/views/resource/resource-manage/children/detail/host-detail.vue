@@ -56,7 +56,7 @@ const cvmInfo = ref({
 });
 
 const { loading, detail, getDetail } = useDetail('cvms', hostId.value);
-const { authPending, updateSign } = useResourceDetailAuth(computed(() => detail.value.account_id));
+const { authPending, updateSign, deleteSign } = useResourceDetailAuth(computed(() => detail.value.account_id));
 
 watchEffect(() => {
   if (hostId.value) {
@@ -249,30 +249,33 @@ const bktoolTipsOptions = computed(() => {
         {{ t('关机') }}
       </bk-button>
     </hcm-auth>
-    <hcm-auth :sign="updateSign" :ignore="authPending" tag="span" v-slot="{ noPerm }">
-      <bk-dropdown
-        trigger="click"
-        :disabled="noPerm || disabledOption || cvmInfo.stop.status.includes(detail.status)"
-        :popover-options="{ clickContentAutoHide: true }"
+    <!--
+      不把禁用条件放到 bk-dropdown 上。noPerm、authPending、资源侧详情未返回时的 bk_biz_id
+      会先 true 再 false，Popover 只在挂载且未禁用时注册关闭监听，之后启用会打开后关不掉。
+      禁用和 tooltip 留在按钮上。回收、重启的权限由各自菜单项上的 HcmAuth 拦截。
+    -->
+    <bk-dropdown trigger="click" :popover-options="{ clickContentAutoHide: true }">
+      <bk-button
+        v-bk-tooltips="bktoolTipsOptions || { disabled: true }"
+        :disabled="disabledOption || cvmInfo.stop.status.includes(detail.status)"
       >
-        <bk-button
-          v-bk-tooltips="(!noPerm && bktoolTipsOptions) || { disabled: true }"
-          :disabled="noPerm || disabledOption || cvmInfo.stop.status.includes(detail.status)"
-        >
-          ⋮
-        </bk-button>
-        <template #content>
-          <bk-dropdown-menu>
-            <bk-dropdown-item @click="handleCvmOperate('destroy')">
+        ⋮
+      </bk-button>
+      <template #content>
+        <bk-dropdown-menu>
+          <hcm-auth block :sign="deleteSign" :ignore="authPending" v-slot="{ noPerm }">
+            <bk-dropdown-item @click="() => !noPerm && handleCvmOperate('destroy')">
               {{ t('回收') }}
             </bk-dropdown-item>
-            <bk-dropdown-item @click="handleCvmOperate('reboot')">
+          </hcm-auth>
+          <hcm-auth block :sign="updateSign" :ignore="authPending" v-slot="{ noPerm }">
+            <bk-dropdown-item @click="() => !noPerm && handleCvmOperate('reboot')">
               {{ t('重启') }}
             </bk-dropdown-item>
-          </bk-dropdown-menu>
-        </template>
-      </bk-dropdown>
-    </hcm-auth>
+          </hcm-auth>
+        </bk-dropdown-menu>
+      </template>
+    </bk-dropdown>
   </Teleport>
 
   <div class="detail-content-wrap">

@@ -5,10 +5,11 @@ import { useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { provideBreadcrumb } from '@/hooks/use-breadcrumb';
 import { providePermissionDialog } from '@/hooks/use-permission-dialog';
-import { getCurrentTopMenu } from '@/common/menu-service';
+import { getCurrentTopMenu, isMenuAuthorized } from '@/common/menu-service';
 import { VendorEnum } from '@/common/constant';
 import { MENU_BUSINESS_HOST_MANAGEMENT } from '@/constants/menu-symbol';
 import { useCommonStore } from '@/store';
+import { useAuthStore } from '@/store/auth';
 import { useRegionsStore } from '@/store/useRegionsStore';
 import { useCloudAreaStore } from '@/store/useCloudAreaStore';
 import { useBusinessMapStore } from '@/store/useBusinessMap';
@@ -26,6 +27,7 @@ const { ENABLE_NOTICE } = window.PROJECT_CONFIG;
 const { t } = useI18n();
 const route = useRoute();
 const { isNoticeAlert } = storeToRefs(useCommonStore());
+const authStore = useAuthStore();
 
 // 面包屑
 provideBreadcrumb();
@@ -40,8 +42,11 @@ const navigationState = reactive({
   collapse: false,
 });
 
-// 侧栏只看当前一级菜单是否声明了 menu：资源接入、资源选型不声明；404、error 等状态页不属于任何一级菜单，取不到即不显示
-const needMenu = computed(() => !!getCurrentTopMenu(route)?.menu?.length);
+// 侧栏只看当前一级菜单是否仍有可见的二级菜单；404、error 等状态页不属于任何一级菜单，取不到即不显示
+const needMenu = computed(
+  () =>
+    !!getCurrentTopMenu(route)?.menu?.some((menu) => Boolean(menu.route?.name) && isMenuAuthorized(menu, authStore)),
+);
 const hasFooter = computed(() => route.name === MENU_BUSINESS_HOST_MANAGEMENT);
 
 // toggle 回传侧栏当前是否展开（含悬停临时展开）
