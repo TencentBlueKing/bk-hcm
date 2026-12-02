@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, inject, type Ref } from 'vue';
+import { ref, computed, watch, inject, type ComputedRef, type Ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import usePage from '@/hooks/use-page';
 import useSearchQs from '@/hooks/use-search-qs';
@@ -7,7 +7,7 @@ import { ModelPropertyColumn, ModelPropertySearch } from '@/model/typings';
 import { transformSimpleCondition } from '@/utils/search';
 import { VendorEnum } from '@/common/constant';
 import { QueryFilterType, RulesItem } from '@/typings';
-import { usePermissionPolicyStore, type IApplyResultItem } from '@/store/cloud-account-manage/permission-policy';
+import { usePermissionPolicyStore, type IApplyResultItem } from '@/store/permission-policy';
 import routerAction from '@/router/utils/action';
 import { MENU_BUSINESS_TICKET_MANAGEMENT, MENU_BUSINESS_TICKET_DETAILS } from '@/constants/menu-symbol';
 import Search from './children/search/search.vue';
@@ -20,7 +20,6 @@ import { SearchConditionFactory } from './children/search/condition-factory';
 import { TableColumnFactory } from './children/data-list/column-factory';
 import type { IPermissionPolicyItem } from './typings';
 import { ApplyOperationType } from './typings';
-import { useWhereAmI } from '@/hooks/useWhereAmI';
 import {
   AUTH_CREATE_PERMISSION_POLICY_LIBRARY,
   AUTH_BIZ_CREATE_PERMISSION_POLICY_LIBRARY,
@@ -30,12 +29,14 @@ import { getAuthSignByBusinessId } from '@/utils';
 export type ISearchCondition = Record<string, any>;
 
 const currentVendor = inject<Ref<VendorEnum>>('currentVendor', ref(VendorEnum.TCLOUD));
+const isBusinessPage = inject<boolean>('isBusinessPage', false);
+const bizId = inject<ComputedRef<number>>(
+  'currentBizId',
+  computed(() => 0),
+);
 
 const route = useRoute();
 const router = useRouter();
-const { isBusinessPage, getBizsId } = useWhereAmI();
-
-const bizId = computed(() => (isBusinessPage ? getBizsId() : 0));
 
 const permissionPolicyStore = usePermissionPolicyStore();
 // 创建模型实例
@@ -117,12 +118,17 @@ const getAssociationAccountList = async (list: IPermissionPolicyItem[]) => {
   return data;
 };
 
-// 监听路由变化，获取列表数据
+// 监听路由 query 或云厂商变化，获取列表数据
 watch(
-  () => route.query,
-  async (query) => {
-    // 设置分页
-    pagination.current = Number(query.page) || 1;
+  [() => route.query, () => currentVendor.value],
+  async ([query, vendor], prev) => {
+    const vendorChanged = prev !== undefined && vendor !== prev[1];
+    if (vendorChanged) {
+      pagination.current = 1;
+      tableData.value = [];
+    } else {
+      pagination.current = Number(query.page) || 1;
+    }
     pagination.limit = Number(query.limit) || pagination.limit;
 
     // 排序参数
@@ -134,19 +140,6 @@ watch(
     await loadList();
   },
   { immediate: true },
-);
-
-// 监听云厂商变化，刷新列表
-watch(
-  () => currentVendor.value,
-  () => {
-    pagination.current = 1;
-    tableData.value = [];
-    const query = { ...route.query };
-    delete query.page;
-    query._t = String(Date.now());
-    router.replace({ query });
-  },
 );
 
 // 加载状态
@@ -205,9 +198,9 @@ const showPolicyFormSideslider = ref(false);
 const isEditMode = ref(false);
 const editingData = ref<IPermissionPolicyItem | null>(null);
 
-const handleAddPolicy = (row: IPermissionPolicyItem) => {
+const handleAddPolicy = () => {
   isEditMode.value = false;
-  editingData.value = row;
+  editingData.value = null;
   showPolicyFormSideslider.value = true;
 };
 

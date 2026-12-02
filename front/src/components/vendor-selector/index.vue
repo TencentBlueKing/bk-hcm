@@ -8,10 +8,7 @@ import azureVendorIcon from '@/assets/image/vendor-azure.svg';
 import gcpVendorIcon from '@/assets/image/vendor-gcp.svg';
 import huaweiVendorIcon from '@/assets/image/vendor-huawei.svg';
 
-interface IProps {
-  modelValue?: VendorEnum;
-  disabled?: boolean;
-}
+defineOptions({ name: 'VendorSelector' });
 
 const props = withDefaults(defineProps<IProps>(), {
   modelValue: VendorEnum.TCLOUD,
@@ -22,6 +19,11 @@ const emit = defineEmits<{
   'update:modelValue': [value: VendorEnum];
   change: [value: VendorEnum];
 }>();
+
+interface IProps {
+  modelValue?: VendorEnum;
+  disabled?: boolean;
+}
 
 // 下拉框展开状态
 const isOpen = ref(false);

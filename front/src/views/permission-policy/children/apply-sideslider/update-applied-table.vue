@@ -3,9 +3,9 @@ import { computed, reactive, ref } from 'vue';
 import type { IPermissionPolicyItem } from '../../typings';
 import { PolicyApplyStatus } from '../../typings';
 import usePage from '@/hooks/use-page';
-import ModelInfoDialog from '@/views/cloud-account-manage/permission-policy/children/dialog/info.vue';
-import PolicyDiffDialog from '@/views/cloud-account-manage/permission-policy/children/dialog/diff.vue';
-import { IPermissionAppliedItem } from '@/store/cloud-account-manage/permission-policy';
+import ModelInfoDialog from '@/views/permission-policy/children/dialog/info.vue';
+import PolicyDiffDialog from '@/views/permission-policy/children/dialog/diff.vue';
+import { IPermissionAppliedItem } from '@/store/permission-policy';
 import { VendorEnum, SecondaryAccountResourceTypeEnum } from '@/common/constant';
 import SecondaryAccountValue from '@/views/cloud-account-manage/components/secondary-account-value.vue';
 

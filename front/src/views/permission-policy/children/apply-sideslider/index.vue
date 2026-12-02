@@ -1,18 +1,13 @@
 <script setup lang="ts">
-import { ref, computed, watch, inject, Ref } from 'vue';
+import { ref, computed, watch, inject, type ComputedRef, type Ref } from 'vue';
 import { Plus, Transfer } from 'bkui-vue/lib/icon';
 import type { IPermissionPolicyItem } from '../../typings';
-import {
-  IApplyResultItem,
-  IPermissionAppliedItem,
-  usePermissionPolicyStore,
-} from '@/store/cloud-account-manage/permission-policy';
+import { IApplyResultItem, IPermissionAppliedItem, usePermissionPolicyStore } from '@/store/permission-policy';
 import { ApplyOperationType } from '../../typings';
 import ApplyNewTable from './apply-new-table.vue';
 import UpdateAppliedTable from './update-applied-table.vue';
 import { InfoBox } from 'bkui-vue';
 import { VendorEnum } from '@/common/constant';
-import { useWhereAmI } from '@/hooks/useWhereAmI';
 
 // 双向绑定控制显示状态
 const model = defineModel<boolean>();
@@ -26,8 +21,12 @@ const emit = defineEmits<{
 }>();
 
 const permissionPolicyStore = usePermissionPolicyStore();
-const { isBusinessPage, getBizsId } = useWhereAmI();
+const isBusinessPage = inject<boolean>('isBusinessPage', false);
 const currentVendor = inject<Ref<VendorEnum>>('currentVendor', ref(VendorEnum.TCLOUD));
+const bizId = inject<ComputedRef<number>>(
+  'currentBizId',
+  computed(() => 0),
+);
 
 const appliedList = ref<IPermissionAppliedItem[]>([]);
 const unAppliedList = ref<string[]>([]);
@@ -59,7 +58,6 @@ const baseInfoFields = computed(() => {
   ];
 });
 const policyData = computed(() => props.policyData);
-const bizId = computed(() => (isBusinessPage ? getBizsId() : 0));
 
 // 应用按钮是否可以点击
 const applyBtnDisabled = computed(() => {

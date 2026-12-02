@@ -1,17 +1,16 @@
 <script setup lang="ts">
-import { computed, inject, ref, type Ref } from 'vue';
+import { computed, inject, ref, type ComputedRef, type Ref } from 'vue';
 import { VendorEnum, SecondaryAccountResourceTypeEnum } from '@/common/constant';
 import type { ModelPropertyDisplay } from '@/model/typings';
 import type { IPermissionPolicyItem } from '../../typings';
-import { useWhereAmI } from '@/hooks/useWhereAmI';
 import {
   AUTH_APPLY_PERMISSION_POLICY_LIBRARY,
   AUTH_BIZ_APPLY_PERMISSION_POLICY_LIBRARY,
 } from '@/constants/auth-symbols';
 import { getAuthSignByBusinessId } from '@/utils';
-import router from '@/router';
+import routerAction from '@/router/utils/action';
 import { MENU_BUSINESS_CLOUD_ACCOUNT } from '@/constants/menu-symbol';
-import { useRoute } from 'vue-router';
+import { useSecondaryAccountStore } from '@/store/cloud-account-manage/secondary-account';
 import GridContainer from '@/components/layout/grid-container/grid-container.vue';
 import GridItem from '@/components/layout/grid-container/grid-item.vue';
 import { FieldFactory } from './field-factory';
@@ -39,18 +38,22 @@ const currentVendor = inject<Ref<VendorEnum>>('currentVendor', ref(VendorEnum.TC
 const modelInstance = FieldFactory.createModel(currentVendor.value);
 const properties = modelInstance.getPropertiesByGroup<ModelPropertyDisplay>();
 
-const { isBusinessPage, getBizsId } = useWhereAmI();
-const route = useRoute();
-
-const bizId = computed(() => (isBusinessPage ? getBizsId() : 0));
+const bizId = inject<ComputedRef<number>>(
+  'currentBizId',
+  computed(() => 0),
+);
+const secondaryAccountStore = useSecondaryAccountStore();
 
 // 跳转二级账号详情（新开标签页）
 const handleGoToAccount = (item: LinkPopoverItem) => {
-  router.push({
+  const accountBizId = secondaryAccountStore.allSecondaryAccountCacheList.get(
+    `${item.id}@${SecondaryAccountResourceTypeEnum.PERMISSION}@${bizId.value}`,
+  )?.bk_biz_id;
+  const targetBizId = bizId.value || (accountBizId && accountBizId > 0 ? accountBizId : undefined);
+  routerAction.open({
     name: MENU_BUSINESS_CLOUD_ACCOUNT,
-    params: { bizId: bizId.value || undefined },
+    params: { bizId: targetBizId },
     query: {
-      ...route.query,
       type: 'secondary-account',
       id: item.id,
     },

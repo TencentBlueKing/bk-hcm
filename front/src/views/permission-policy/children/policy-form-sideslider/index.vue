@@ -1,13 +1,9 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, inject, type Ref } from 'vue';
+import { ref, computed, watch, nextTick, inject, type ComputedRef, type Ref } from 'vue';
 import { Message } from 'bkui-vue';
 import BusinessSelector from '@/components/business-selector/business.vue';
 import type { IPermissionPolicyItem } from '../../typings';
-import { useWhereAmI } from '@/hooks/useWhereAmI';
-import {
-  usePermissionPolicyStore,
-  type IOperationPermissionPolicyParams,
-} from '@/store/cloud-account-manage/permission-policy';
+import { usePermissionPolicyStore, type IOperationPermissionPolicyParams } from '@/store/permission-policy';
 import { VendorEnum } from '@/common/constant';
 import { isJSON } from '@/utils';
 
@@ -27,7 +23,10 @@ const emit = defineEmits<{
 
 const permissionPolicyStore = usePermissionPolicyStore();
 
-const { getBizsId } = useWhereAmI();
+const bizId = inject<ComputedRef<number>>(
+  'currentBizId',
+  computed(() => 0),
+);
 const currentVendor = inject<Ref<VendorEnum>>('currentVendor', ref(VendorEnum.TCLOUD));
 
 // 表单引用
@@ -44,7 +43,7 @@ const formData = ref<IOperationPermissionPolicyParams>({
   id: '',
   name: '',
   memo: '',
-  bk_biz_ids: getBizsId() ? [getBizsId()] : ([] as number[]),
+  bk_biz_ids: bizId.value ? [bizId.value] : ([] as number[]),
   policy_document: '',
 });
 
@@ -75,7 +74,7 @@ const resetForm = () => {
     id: undefined,
     name: '',
     memo: '',
-    bk_biz_ids: getBizsId() ? [getBizsId()] : [],
+    bk_biz_ids: bizId.value ? [bizId.value] : [],
     policy_document: '',
   };
   nextTick(() => {

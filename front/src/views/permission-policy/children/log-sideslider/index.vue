@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ApplyOperationType } from '../../typings';
-import { type IApplyResultItem } from '@/store/cloud-account-manage/permission-policy';
+import { type IApplyResultItem } from '@/store/permission-policy';
 import usePage from '@/hooks/use-page';
 import SecondaryAccountValue from '@/views/cloud-account-manage/components/secondary-account-value.vue';
 import { SecondaryAccountResourceTypeEnum } from '@/common/constant';

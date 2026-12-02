@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { computed, h, inject, ref, type Ref } from 'vue';
+import { computed, h, inject, ref, type ComputedRef, type Ref } from 'vue';
 import { PaginationType } from '@/typings';
 import { ModelPropertyColumn } from '@/model/typings';
 import usePage from '@/hooks/use-page';
 import useTableSettings from '@/hooks/use-table-settings';
 import { Button } from 'bkui-vue';
-import { useWhereAmI } from '@/hooks/useWhereAmI';
 import { VendorEnum, SecondaryAccountResourceTypeEnum } from '@/common/constant';
 import SecondaryAccountValue from '@/views/cloud-account-manage/components/secondary-account-value.vue';
 import {
@@ -18,6 +17,7 @@ import type { IPermissionPolicyItem } from '../../typings';
 import { getAuthSignByBusinessId } from '@/utils';
 import { MENU_BUSINESS_CLOUD_ACCOUNT } from '@/constants/menu-symbol';
 import type { LinkPopoverItem } from '@/components/display-value/appearance/link-popover.vue';
+import { useSecondaryAccountStore } from '@/store/cloud-account-manage/secondary-account';
 import routeAction from '@/router/utils/action';
 
 export interface IDataListProps {
@@ -41,11 +41,14 @@ const emit = defineEmits<{
 const { handlePageChange, handlePageSizeChange, handleSort } = usePage();
 
 const { settings } = useTableSettings(props.columns);
-const { isBusinessPage, getBizsId } = useWhereAmI();
-
+const isBusinessPage = inject<boolean>('isBusinessPage', false);
 const currentVendor = inject<Ref<VendorEnum>>('currentVendor', ref(VendorEnum.TCLOUD));
+const bizId = inject<ComputedRef<number>>(
+  'currentBizId',
+  computed(() => 0),
+);
 
-const bizId = computed(() => (isBusinessPage ? getBizsId() : 0));
+const secondaryAccountStore = useSecondaryAccountStore();
 
 // 查看详情
 const handleViewDetails = (row: IPermissionPolicyItem) => {
@@ -64,9 +67,13 @@ const handleEditAccount = (row: IPermissionPolicyItem) => {
 
 // 跳转二级账号详情（新开标签页）
 const handleGoToAccount = (item: LinkPopoverItem) => {
+  const accountBizId = secondaryAccountStore.allSecondaryAccountCacheList.get(
+    `${item.id}@${SecondaryAccountResourceTypeEnum.PERMISSION}@${bizId.value}`,
+  )?.bk_biz_id;
+  const targetBizId = bizId.value || (accountBizId && accountBizId > 0 ? accountBizId : undefined);
   routeAction.open({
     name: MENU_BUSINESS_CLOUD_ACCOUNT,
-    params: { bizId: bizId.value || undefined },
+    params: { bizId: targetBizId },
     query: { type: 'secondary-account', id: item.id },
   });
 };

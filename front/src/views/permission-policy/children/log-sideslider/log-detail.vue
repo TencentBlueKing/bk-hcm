@@ -147,7 +147,7 @@ onMounted(() => {
     white-space: pre;
 
     :deep(.ln-num) {
-      &:before {
+      &::before {
         content: attr(data-num);
         display: inline-block;
         width: 30px;
@@ -178,6 +178,7 @@ onMounted(() => {
       overflow-y: auto;
       margin: 0 8px;
     }
+
     .bk-modal-footer {
       display: none;
     }
