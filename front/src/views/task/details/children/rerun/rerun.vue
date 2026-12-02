@@ -49,24 +49,6 @@ const isValidatePassed = ref(null);
 // 是否触发过校验参数操作
 const hasChecked = ref(false);
 
-watch(
-  [() => props.selected, () => model.value],
-  ([val, isShow]) => {
-    if (isShow) {
-      list.value = structuredClone(toRaw(val));
-
-      // 每次打开重置相关数据
-      editState.value = null;
-      isValidatePassed.value = null;
-      hasChecked.value = false;
-
-      // 默认自动触发一次校验
-      handleValidate();
-    }
-  },
-  { deep: true, immediate: true },
-);
-
 const handelEdit = (row: ITaskDetailItem) => {
   editState.value = { ...row };
   columns.forEach((col) => {
@@ -148,6 +130,24 @@ const handleValidate = async () => {
 
   hasChecked.value = true;
 };
+
+watch(
+  [() => props.selected, () => model.value],
+  ([val, isShow]) => {
+    if (isShow) {
+      list.value = structuredClone(toRaw(val));
+
+      // 每次打开重置相关数据
+      editState.value = null;
+      isValidatePassed.value = null;
+      hasChecked.value = false;
+
+      // 默认自动触发一次校验
+      handleValidate();
+    }
+  },
+  { deep: true, immediate: true },
+);
 
 const handleSubmit = async () => {
   const result = await taskStore.taskRerunSubmit(latestParams.value);
