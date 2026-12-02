@@ -9,24 +9,24 @@
 
 #### Scenario: Return deep-copied Config without mutating caller input (AC-013)
 - **WHEN** 调用 `EvalBlock(req)` 对包含嵌套切片/映射 `tags: []any{map[string]any{"key": "subnet_id", "value": nil}}` 的 `req.Config` 执行回填
-- **THEN** 返回的新 `config` 中 `"tags.0.value"` 已更新为真实计算值，而原入参 `req.Config["tags"][0]["value"]` 仍保持为 `nil` 未被修改
+- **THEN** 返回的新 `config` 中 `"tags[0].value"` 已更新为真实计算值，而原入参 `req.Config["tags"][0]["value"]` 仍保持为 `nil` 未被修改
 
 #### Scenario: Reconstruct multi-level module block_id with pairwise consumption in Stage 2 (AC-007)
 - **WHEN** `PendingExprs` 引用 `"module.network.module.module.tencentcloud_vpc.module.id"` 且 `DependencyStates["module.network.module.module.tencentcloud_vpc.module"]["id"] = "vpc-mod-001"`，调用 `EvalBlock(req)`
 - **THEN** `EvalBlock` 准确按成对消费规则构建 `hcl.EvalContext` 变量树并求值回填出 `"vpc-mod-001"`
 
-### Requirement: Pending Expression Evaluation and Top-Level / Dot-Path Backfill
+### Requirement: Pending Expression Evaluation and Top-Level / Structured-Path Backfill
 阶段二 `EvalBlock` SHALL 在构建好的 `hcl.EvalContext`（挂载与阶段一相同的安全纯内存内置函数注册表 `safeFunctions`）中按字段路径字典序遍历求值 `req.PendingExprs` 的每一项 `(targetPath, exprStr)`：
 - 求值前先对表达式语法树执行安全校验（拦截 `forbiddenFunctions` 黑名单与未注册函数），求值后将结果 `cty.Value` 转换为标准 Go 纯 JSON 类型（`any`）；
-- 若 `targetPath` 不含点号 `.`，直接写入 `config[targetPath] = val`；
-- 若 `targetPath` 含点号 `.`（如 `"tags.0.value"`、`"fields.0.value"` 或 `"arr_leaf.0"`），按 `.` 切分路径段：中间容器段遇到纯数字段（如 `"0"`）作为切片下标索引 `[]any` 或 `[]map[string]any`，遇到字符串段作为 `map[string]any` 的 key；最后一段叶子位置既支持字符串段写入 `map[string]any[key] = val`，也支持纯数字段写入 `[]any[idx] = val`。
+- 若 `targetPath` 为纯顶层属性名（不含 `.`、`[`、`]`、`"`），直接写入 `config[targetPath] = val`；
+- 若 `targetPath` 为结构化嵌套路径（如 `"tags[0].value"`、`"fields[0].value"`、`"arr_leaf[0]"` 或 `labels_map["app.k8s.io/name"]["value"]`），按 `Attr` / `Index([0])` / `MapKey(["key"])` 步骤序列解析（引号内支持含 `.`、纯数字字符串、`\"` 与 `\\` 转义）：`Index` 访问 `[]any` 或 `[]map[string]any` 切片下标，`Attr` 与 `MapKey` 访问 `map[string]any` 键值；最后一段叶子既支持写入 `map[string]any[key] = val`，也支持写入 `[]any[idx] = val`。
 
-#### Scenario: Evaluate pending expressions with built-in functions and backfill top-level keys and nested dot-paths (AC-013)
-- **WHEN** 传入 `EvalReq`（`Config` 含 `"operator": "user"` 与 `"tags": []any{map[string]any{"key": "subnet_id", "value": nil}}`，`PendingExprs` 含 `"bk_host_innerip": "module.app.tencentcloud_instance.web.private_ip"`、`"bk_biz_id": "tostring(data.bkcmdb_biz.target.bk_biz_id)"`、`"tags.0.value": "module.network.tencentcloud_subnet.app.id"`，以及对应的 `DependencyStates`）并调用 `EvalBlock(req)`
+#### Scenario: Evaluate pending expressions with built-in functions and backfill top-level keys and nested structured paths (AC-013)
+- **WHEN** 传入 `EvalReq`（`Config` 含 `"operator": "user"` 与 `"tags": []any{map[string]any{"key": "subnet_id", "value": nil}}`，`PendingExprs` 含 `"bk_host_innerip": "module.app.tencentcloud_instance.web.private_ip"`、`"bk_biz_id": "tostring(data.bkcmdb_biz.target.bk_biz_id)"`、`"tags[0].value": "module.network.tencentcloud_subnet.app.id"`，以及对应的 `DependencyStates`）并调用 `EvalBlock(req)`
 - **THEN** 返回 `err == nil`，输出的 `config` 中 `"bk_host_innerip": "127.0.0.1"`、`"bk_biz_id": "213"`、`"tags": []any{map[string]any{"key": "subnet_id", "value": "subnet-demo-01"}}`
 
-#### Scenario: Reject nil EvalReq, missing dependency block_id, missing state attribute, or out-of-bounds dot-path (EX-009, EX-010, AC-014)
-- **WHEN** 调用 `EvalBlock(req)` 时传入 `req == nil`，或 `EvalReq.PendingExprs` 引用的 `block_id` 在 `EvalReq.DependencyStates` 中缺失、或对应 `state` 中缺失被引用的字段、或点号路径（如 `"tags.5.value"`）在 `Config` 骨架中越界/类型不匹配
+#### Scenario: Reject nil EvalReq, missing dependency block_id, missing state attribute, or out-of-bounds structured path (EX-009, EX-010, AC-014)
+- **WHEN** 调用 `EvalBlock(req)` 时传入 `req == nil`，或 `EvalReq.PendingExprs` 引用的 `block_id` 在 `EvalReq.DependencyStates` 中缺失、或对应 `state` 中缺失被引用的字段、或结构化路径（如 `"tags[5].value"`）在 `Config` 骨架中越界/类型不匹配/语法非法
 - **THEN** `EvalBlock(req)` 返回非 `nil` 错误，明确指出请求为空、缺失的依赖节点 ID、属性名或路径越界/类型不匹配错误
 
 #### Scenario: Reject forbidden host file functions in Stage 2 PendingExprs (AC-S01)

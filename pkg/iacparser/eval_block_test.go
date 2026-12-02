@@ -37,7 +37,7 @@ func buildHostEvalReq() *EvalReq {
 		PendingExprs: map[string]string{
 			"bk_host_innerip": "module.app.tencentcloud_instance.web.private_ip",
 			"bk_biz_id":       "tostring(data.bkcmdb_biz.target.bk_biz_id)",
-			"tags.0.value":    "module.network.tencentcloud_subnet.app.id",
+			"tags[0].value":   "module.network.tencentcloud_subnet.app.id",
 		},
 		DependencyStates: map[string]map[string]any{
 			"data.bkcmdb_biz.target":                 {"bk_biz_id": float64(213)},
@@ -57,10 +57,10 @@ func buildMultiInstanceEvalReq() *EvalReq {
 			"arr_leaf": []any{"placeholder"},
 		},
 		PendingExprs: map[string]string{
-			"subnets":        "[tencentcloud_subnet.sub[0].id, tencentcloud_subnet.sub[1].id]",
-			"fields.0.value": `module.vpc["gz"].tencentcloud_vpc.main.id`,
-			"biz_num":        "data.bkcmdb_biz.target.bk_biz_id",
-			"arr_leaf.0":     "tencentcloud_subnet.sub[0].id",
+			"subnets":         "[tencentcloud_subnet.sub[0].id, tencentcloud_subnet.sub[1].id]",
+			"fields[0].value": `module.vpc["gz"].tencentcloud_vpc.main.id`,
+			"biz_num":         "data.bkcmdb_biz.target.bk_biz_id",
+			"arr_leaf[0]":     "tencentcloud_subnet.sub[0].id",
 		},
 		DependencyStates: map[string]map[string]any{
 			"tencentcloud_subnet.sub[0]":             {"id": "sub-0"},
@@ -68,6 +68,96 @@ func buildMultiInstanceEvalReq() *EvalReq {
 			`module.vpc["gz"].tencentcloud_vpc.main`: {"id": "vpc-gz-001"},
 			"data.bkcmdb_biz.target":                 {"bk_biz_id": 213},
 		},
+	}
+}
+
+// buildMapPathsEvalReq 构造含 '.'、纯数字、转义字符与嵌套 Map 对象的 EvalReq。
+func buildMapPathsEvalReq() *EvalReq {
+	return &EvalReq{
+		Config: map[string]any{
+			"tags": map[string]any{
+				"app.k8s.io/name": nil,
+				"8080":            nil,
+				`a"b\c`:           nil,
+				"${literal}":      nil,
+			},
+			"labels_map": map[string]any{
+				"env.prod": map[string]any{
+					"value": nil,
+				},
+			},
+		},
+		PendingExprs: map[string]string{
+			`tags["app.k8s.io/name"]`:         "tencentcloud_vpc.main.id",
+			`tags["8080"]`:                    "tencentcloud_vpc.main.id",
+			`tags["a\"b\\c"]`:                 "tencentcloud_vpc.main.id",
+			`tags["${literal}"]`:              "tencentcloud_vpc.main.id",
+			`labels_map["env.prod"]["value"]`: "tencentcloud_vpc.main.id",
+		},
+		DependencyStates: map[string]map[string]any{
+			"tencentcloud_vpc.main": {"id": "vpc-special"},
+		},
+	}
+}
+
+// TestParser_EvalBlock_MapPaths 测试含 '.'、纯数字、转义字符及嵌套 Map 对象的回填，以及非法 Map/Slice 路径报错。
+func TestParser_EvalBlock_MapPaths(t *testing.T) {
+	parser := NewParser()
+	out, err := parser.EvalBlock(buildMapPathsEvalReq())
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"tags": map[string]any{
+			"app.k8s.io/name": "vpc-special",
+			"8080":            "vpc-special",
+			`a"b\c`:           "vpc-special",
+			"${literal}":      "vpc-special",
+		},
+		"labels_map": map[string]any{
+			"env.prod": map[string]any{"value": "vpc-special"},
+		},
+	}, out)
+
+	vpcDeps := map[string]map[string]any{"tencentcloud_vpc.main": {"id": "vpc-1"}}
+	errCases := []struct {
+		name        string
+		req         *EvalReq
+		errContains string
+	}{
+		{
+			name: "field path slice index on map container rejected",
+			req: &EvalReq{
+				Config:           map[string]any{"labels_map": map[string]any{"0": nil}},
+				PendingExprs:     map[string]string{"labels_map[0]": "tencentcloud_vpc.main.id"},
+				DependencyStates: vpcDeps,
+			},
+			errContains: "expected []any",
+		},
+		{
+			name: "field path map key on slice container rejected",
+			req: &EvalReq{
+				Config:           map[string]any{"tags": []any{map[string]any{"value": nil}}},
+				PendingExprs:     map[string]string{`tags["0"].value`: "tencentcloud_vpc.main.id"},
+				DependencyStates: vpcDeps,
+			},
+			errContains: "expected map",
+		},
+		{
+			name: "field path with invalid bracket syntax rejected",
+			req: &EvalReq{
+				Config:           map[string]any{"tags": map[string]any{}},
+				PendingExprs:     map[string]string{`tags["unclosed`: "tencentcloud_vpc.main.id"},
+				DependencyStates: vpcDeps,
+			},
+			errContains: "invalid bracket",
+		},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, e := parser.EvalBlock(tc.req)
+			assert.Error(t, e)
+			assert.Nil(t, res)
+			assert.Contains(t, e.Error(), tc.errContains)
+		})
 	}
 }
 
@@ -80,7 +170,7 @@ func TestParser_EvalBlock(t *testing.T) {
 		verifyFn   func(t *testing.T, req *EvalReq, out map[string]any)
 	}{
 		{
-			name: "eval pending expressions with builtin tostring, dot-path backfill, and deep-copy isolation",
+			name: "eval pending expressions with builtin tostring, structured-path backfill, and deep-copy isolation",
 			req:  buildHostEvalReq(),
 			wantConfig: map[string]any{
 				"bk_host_innerip": "127.0.0.1",
@@ -142,8 +232,9 @@ func TestParser_EvalBlock(t *testing.T) {
 	}
 }
 
-// TestParser_EvalBlock_ValidationAndPathErrors 测试 DependencyStates 缺少依赖节点或属性、回填路径 slice 越界或类型不匹配的报错。
+// TestParser_EvalBlock_ValidationAndPathErrors 测试 DependencyStates 缺少依赖节点或属性、回填路径越界或容器类型不匹配的报错。
 func TestParser_EvalBlock_ValidationAndPathErrors(t *testing.T) {
+	subDeps := map[string]map[string]any{"module.network.tencentcloud_subnet.app": {"id": "subnet-1"}}
 	testCases := []struct {
 		name        string
 		req         *EvalReq
@@ -171,24 +262,20 @@ func TestParser_EvalBlock_ValidationAndPathErrors(t *testing.T) {
 			errContains: "id",
 		},
 		{
-			name: "dot-path slice index out of bounds",
+			name: "field path slice index out of bounds",
 			req: &EvalReq{
-				Config:       map[string]any{"tags": []any{map[string]any{"key": "subnet_id", "value": nil}}},
-				PendingExprs: map[string]string{"tags.5.value": "module.network.tencentcloud_subnet.app.id"},
-				DependencyStates: map[string]map[string]any{
-					"module.network.tencentcloud_subnet.app": {"id": "subnet-1"},
-				},
+				Config:           map[string]any{"tags": []any{map[string]any{"key": "subnet_id", "value": nil}}},
+				PendingExprs:     map[string]string{"tags[5].value": "module.network.tencentcloud_subnet.app.id"},
+				DependencyStates: subDeps,
 			},
 			errContains: "out of bounds",
 		},
 		{
-			name: "dot-path container type mismatch",
+			name: "field path container type mismatch",
 			req: &EvalReq{
-				Config:       map[string]any{"tags": "not-a-slice"},
-				PendingExprs: map[string]string{"tags.0.value": "module.network.tencentcloud_subnet.app.id"},
-				DependencyStates: map[string]map[string]any{
-					"module.network.tencentcloud_subnet.app": {"id": "subnet-1"},
-				},
+				Config:           map[string]any{"tags": "not-a-slice"},
+				PendingExprs:     map[string]string{"tags[0].value": "module.network.tencentcloud_subnet.app.id"},
+				DependencyStates: subDeps,
 			},
 			errContains: "expected slice",
 		},

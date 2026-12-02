@@ -206,41 +206,170 @@ func validatePendingExprAST(expr hclsyntax.Expression) error {
 }
 
 // backfillConfigField 把阶段二算出来的值填回 config 对应字段位置并返回更新后的 config：
-// 如果 fieldPath 不含点号（如 "subnet_id"），直接写进顶层 config["subnet_id"]；
-// 如果含点号（如 "tags.0.value"），按点号逐层往下找（数字当切片下标，字符串当 map key），把叶子位置的 nil 替换成算出来的值。
+// 如果 fieldPath 是顶层字段名（如 "subnet_id"），直接写进顶层 config["subnet_id"]；
+// 如果是嵌套路径（如 "tags[0].value"、`labels_map["app.k8s.io/name"]["value"]`），
+// 按结构化路径逐层往下找（[0] 当切片下标，.attr 或 ["key"] 当 map key），把叶子位置的 nil 替换成算出来的值。
 func backfillConfigField(config map[string]any, fieldPath string, val any) (map[string]any, error) {
-	if !strings.Contains(fieldPath, ".") {
+	if fieldPath != "" && !strings.ContainsAny(fieldPath, ".[]\"") {
 		config[fieldPath] = val
 		return config, nil
 	}
-	parts := strings.Split(fieldPath, ".")
+	steps, err := parseFieldPath(fieldPath)
+	if err != nil {
+		return nil, err
+	}
 	var cur any = config
-	for i := 0; i < len(parts)-1; i++ {
-		next, err := stepBackfillContainer(cur, parts[i], fieldPath)
+	for i := 0; i < len(steps)-1; i++ {
+		next, err := stepBackfillContainer(cur, steps[i], fieldPath)
 		if err != nil {
 			return nil, err
 		}
 		cur = next
 	}
-	lastPart := parts[len(parts)-1]
-	if _, err := setBackfillLeaf(cur, lastPart, val, fieldPath); err != nil {
+	lastStep := steps[len(steps)-1]
+	if _, err := setBackfillLeaf(cur, lastStep, val, fieldPath); err != nil {
 		return nil, err
 	}
 	return config, nil
 }
 
-// stepBackfillContainer 按点号路径往下走一层容器（数字段按切片下标取，非数字段按 map key 取）。
-func stepBackfillContainer(cur any, seg string, fieldPath string) (any, error) {
-	if idx, err := strconv.Atoi(seg); err == nil {
-		return stepBackfillSlice(cur, idx, fieldPath)
+type fieldPathStepKind uint8
+
+const (
+	fieldPathStepAttr fieldPathStepKind = iota
+	fieldPathStepIndex
+	fieldPathStepMapKey
+)
+
+type fieldPathStep struct {
+	kind   fieldPathStepKind
+	attr   string
+	index  int
+	mapKey string
+}
+
+// parseFieldPath 把字段路径解析成结构化步骤序列：
+//   - "tags[0].value"                          -> [Attr("tags"), Index(0), Attr("value")]
+//   - `labels_map["app.k8s.io/name"]["value"]` -> [Attr("labels_map"), MapKey("app.k8s.io/name"), MapKey("value")]
+//   - `inline_arr[0]["v"]`                     -> [Attr("inline_arr"), Index(0), MapKey("v")]
+func parseFieldPath(path string) ([]fieldPathStep, error) {
+	if path == "" {
+		return nil, fmt.Errorf("field path is empty")
+	}
+	var steps []fieldPathStep
+	i := 0
+	for i < len(path) {
+		nameStart := i
+		for i < len(path) && path[i] != '.' && path[i] != '[' {
+			if path[i] == ']' || path[i] == '"' {
+				return nil, fmt.Errorf("invalid field path %q", path)
+			}
+			i++
+		}
+		if i == nameStart {
+			return nil, fmt.Errorf("invalid field path %q", path)
+		}
+		steps = append(steps, fieldPathStep{kind: fieldPathStepAttr, attr: path[nameStart:i]})
+
+		for i < len(path) && path[i] == '[' {
+			step, nextIdx, ok := parseFieldBracketStep(path, i)
+			if !ok {
+				return nil, fmt.Errorf("invalid bracket segment in field path %q", path)
+			}
+			steps = append(steps, step)
+			i = nextIdx
+		}
+		if i == len(path) {
+			break
+		}
+		if path[i] != '.' || i+1 == len(path) {
+			return nil, fmt.Errorf("invalid field path %q", path)
+		}
+		i++
+	}
+	return steps, nil
+}
+
+// parseFieldBracketStep 解析 [0] 或 ["key"] 形式的方括号步骤，返回解析结果及 ']' 之后的下标。
+func parseFieldBracketStep(path string, openIdx int) (fieldPathStep, int, bool) {
+	if openIdx+1 >= len(path) {
+		return fieldPathStep{}, 0, false
+	}
+	if path[openIdx+1] == '"' {
+		key, nextIdx, ok := parseFieldQuotedMapKey(path, openIdx+2)
+		if !ok {
+			return fieldPathStep{}, 0, false
+		}
+		return fieldPathStep{kind: fieldPathStepMapKey, mapKey: key}, nextIdx, true
+	}
+	idx, nextIdx, ok := parseFieldSliceIndex(path, openIdx+1)
+	if !ok {
+		return fieldPathStep{}, 0, false
+	}
+	return fieldPathStep{kind: fieldPathStepIndex, index: idx}, nextIdx, true
+}
+
+// parseFieldQuotedMapKey 解析 ["..."] 中双引号内的 map key（支持 \" 与 \\ 转义），返回 key 与 ']' 之后的下标。
+func parseFieldQuotedMapKey(path string, startIdx int) (string, int, bool) {
+	var buf strings.Builder
+	i := startIdx
+	for i < len(path) {
+		ch := path[i]
+		if ch == '\\' {
+			if i+1 >= len(path) || (path[i+1] != '"' && path[i+1] != '\\') {
+				return "", 0, false
+			}
+			buf.WriteByte(path[i+1])
+			i += 2
+			continue
+		}
+		if ch == '"' {
+			if i+1 >= len(path) || path[i+1] != ']' {
+				return "", 0, false
+			}
+			return buf.String(), i + 2, true
+		}
+		buf.WriteByte(ch)
+		i++
+	}
+	return "", 0, false
+}
+
+// parseFieldSliceIndex 解析 [0] 中的非负整数下标，返回整数值与 ']' 之后的下标。
+func parseFieldSliceIndex(path string, startIdx int) (int, int, bool) {
+	i := startIdx
+	for i < len(path) && path[i] != ']' {
+		if path[i] < '0' || path[i] > '9' {
+			return 0, 0, false
+		}
+		i++
+	}
+	if i == startIdx || i >= len(path) {
+		return 0, 0, false
+	}
+	idx, err := strconv.Atoi(path[startIdx:i])
+	if err != nil {
+		return 0, 0, false
+	}
+	return idx, i + 1, true
+}
+
+// stepBackfillContainer 按结构化路径往下走一层容器（[0] 按切片下标取，.attr 和 ["key"] 按 map key 取）。
+func stepBackfillContainer(cur any, step fieldPathStep, fieldPath string) (any, error) {
+	if step.kind == fieldPathStepIndex {
+		return stepBackfillSlice(cur, step.index, fieldPath)
+	}
+	key := step.attr
+	if step.kind == fieldPathStepMapKey {
+		key = step.mapKey
 	}
 	m, ok := cur.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("dot-path %q expected map at segment %q, got %T", fieldPath, seg, cur)
+		return nil, fmt.Errorf("field path %q expected map at %q, got %T", fieldPath, key, cur)
 	}
-	next, exists := m[seg]
+	next, exists := m[key]
 	if !exists || next == nil {
-		return nil, fmt.Errorf("dot-path %q missing container key %q", fieldPath, seg)
+		return nil, fmt.Errorf("field path %q missing container key %q", fieldPath, key)
 	}
 	return next, nil
 }
@@ -250,36 +379,40 @@ func stepBackfillSlice(cur any, idx int, fieldPath string) (any, error) {
 	switch s := cur.(type) {
 	case []any:
 		if idx < 0 || idx >= len(s) {
-			return nil, fmt.Errorf("dot-path %q index %d out of bounds (len %d)", fieldPath, idx, len(s))
+			return nil, fmt.Errorf("field path %q index %d out of bounds (len %d)", fieldPath, idx, len(s))
 		}
 		return s[idx], nil
 	case []map[string]any:
 		if idx < 0 || idx >= len(s) {
-			return nil, fmt.Errorf("dot-path %q index %d out of bounds (len %d)", fieldPath, idx, len(s))
+			return nil, fmt.Errorf("field path %q index %d out of bounds (len %d)", fieldPath, idx, len(s))
 		}
 		return s[idx], nil
 	default:
-		return nil, fmt.Errorf("dot-path %q expected slice at index %d, got %T", fieldPath, idx, cur)
+		return nil, fmt.Errorf("field path %q expected slice at index %d, got %T", fieldPath, idx, cur)
 	}
 }
 
-// setBackfillLeaf 把算出来的值写进点号路径的最后一段（支持写切片元素或 map 键值），并返回更新后的容器。
-func setBackfillLeaf(cur any, lastSeg string, val any, fieldPath string) (any, error) {
-	if idx, err := strconv.Atoi(lastSeg); err == nil {
+// setBackfillLeaf 把算出来的值写进路径的最后一段（支持写切片元素或 map 键值），并返回更新后的容器。
+func setBackfillLeaf(cur any, step fieldPathStep, val any, fieldPath string) (any, error) {
+	if step.kind == fieldPathStepIndex {
 		s, ok := cur.([]any)
 		if !ok {
-			return nil, fmt.Errorf("dot-path %q expected []any for leaf index %d, got %T", fieldPath, idx, cur)
+			return nil, fmt.Errorf("field path %q expected []any for leaf index %d, got %T", fieldPath, step.index, cur)
 		}
-		if idx < 0 || idx >= len(s) {
-			return nil, fmt.Errorf("dot-path %q leaf index %d out of bounds (len %d)", fieldPath, idx, len(s))
+		if step.index < 0 || step.index >= len(s) {
+			return nil, fmt.Errorf("field path %q leaf index %d out of bounds (len %d)", fieldPath, step.index, len(s))
 		}
-		s[idx] = val
+		s[step.index] = val
 		return s, nil
+	}
+	key := step.attr
+	if step.kind == fieldPathStepMapKey {
+		key = step.mapKey
 	}
 	m, ok := cur.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("dot-path %q expected map[string]any for leaf key %q, got %T", fieldPath, lastSeg, cur)
+		return nil, fmt.Errorf("field path %q expected map[string]any for leaf key %q, got %T", fieldPath, key, cur)
 	}
-	m[lastSeg] = val
+	m[key] = val
 	return m, nil
 }

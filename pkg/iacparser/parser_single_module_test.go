@@ -238,12 +238,111 @@ resource "tencentcloud_subnet" "sub" {
 	assert.Equal(t, true, sub.Config["not_val"])
 	assert.Equal(t, "yes", sub.Config["cond_val"])
 	assert.Equal(t, "hello", sub.Config["b64_val"])
-	// 内联 map 和 slice 里的动态字段在 Config 中填 nil 占位，表达式放到 PendingExprs
+	// 内联 map 和 slice 里的动态字段在 Config 中填 nil 占位，表达式以 ["key"] / [0] 路径放到 PendingExprs
 	assert.Equal(t, map[string]any{"static_k": "v", "dyn_k": nil}, sub.Config["inline_obj"])
-	assert.Equal(t, "tencentcloud_vpc.base.id", sub.PendingExprs["inline_obj.dyn_k"])
-	assert.Equal(t, "tencentcloud_vpc.base.id", sub.PendingExprs["inline_arr.0.v"])
+	assert.Equal(t, "tencentcloud_vpc.base.id", sub.PendingExprs[`inline_obj["dyn_k"]`])
+	assert.Equal(t, "tencentcloud_vpc.base.id", sub.PendingExprs[`inline_arr[0]["v"]`])
 	assert.Equal(t, []string{"tencentcloud_vpc.base"}, sub.DependsOn)
 	assert.Equal(t, []string{"all"}, sub.Lifecycle.IgnoreChanges)
+}
+
+// buildMapPathsParseReq 构造含 '.'/纯数字/转义字符 Map key、嵌套 Map 对象及 lifecycle map 路径的测试请求。
+func buildMapPathsParseReq() *ParseReq {
+	tf := `
+provider "tencentcloud" { plugin_instance_id = "00000001" }
+resource "tencentcloud_vpc" "main" { name = "vpc" }
+resource "tencentcloud_instance" "web" {
+  tags = {
+    "app.k8s.io/name" = tencentcloud_vpc.main.id
+    "8080"            = tencentcloud_vpc.main.id
+    "a\"b\\c"         = tencentcloud_vpc.main.id
+    "static"          = "ok"
+  }
+  labels_map = {
+    "app.k8s.io/instance" = {
+      env   = "prod"
+      value = tencentcloud_vpc.main.id
+    }
+    "中文.标签" = {
+      value = tencentcloud_vpc.main.id
+    }
+  }
+  lifecycle {
+    ignore_changes = [
+      tags["app.k8s.io/name"],
+      labels_map["app.k8s.io/instance"].tag_id,
+      labels_map["中文.标签"].tag_id,
+      data_disks[0].kms_key_id,
+      "labels_map[\"raw.key\"].tag_id",
+    ]
+    recompute = [
+      "bk_module_id",
+      "data_disks[0].kms_key_id",
+      "labels_map[\"app.k8s.io/instance\"].tag_id",
+      "labels_map.tag_id",
+    ]
+  }
+}
+`
+	return &ParseReq{
+		Modules: map[string]map[string][]byte{".": {"main.tf": []byte(tf)}},
+	}
+}
+
+// TestParser_Parse_MapPathsAndLifecycle 测试含 '.'/纯数字/转义字符的 Map key 拆解、嵌套 Map 对象以及 lifecycle map 路径透传/规范化。
+func TestParser_Parse_MapPathsAndLifecycle(t *testing.T) {
+	parser := NewParser()
+	res, err := parser.Parse(buildMapPathsParseReq())
+	assert.NoError(t, err)
+	assert.Len(t, res.Blocks, 2)
+
+	web := res.Blocks[1]
+	assert.Equal(t, map[string]any{
+		"tags": map[string]any{
+			"app.k8s.io/name": nil, "8080": nil, `a"b\c`: nil, "static": "ok",
+		},
+		"labels_map": map[string]any{
+			"app.k8s.io/instance": map[string]any{"env": "prod", "value": nil},
+			"中文.标签":               map[string]any{"value": nil},
+		},
+	}, web.Config)
+	assert.Equal(t, map[string]string{
+		`tags["app.k8s.io/name"]`:                    "tencentcloud_vpc.main.id",
+		`tags["8080"]`:                               "tencentcloud_vpc.main.id",
+		`tags["a\"b\\c"]`:                            "tencentcloud_vpc.main.id",
+		`labels_map["app.k8s.io/instance"]["value"]`: "tencentcloud_vpc.main.id",
+		`labels_map["中文.标签"]["value"]`:               "tencentcloud_vpc.main.id",
+	}, web.PendingExprs)
+	assert.Equal(t, []string{
+		`tags["app.k8s.io/name"]`,
+		`labels_map["app.k8s.io/instance"].tag_id`,
+		`labels_map["中文.标签"].tag_id`,
+		`data_disks[0].kms_key_id`,
+		`labels_map["raw.key"].tag_id`,
+	}, web.Lifecycle.IgnoreChanges)
+	assert.Equal(t, []string{
+		"bk_module_id",
+		"data_disks[0].kms_key_id",
+		`labels_map["app.k8s.io/instance"].tag_id`,
+		"labels_map.tag_id",
+	}, web.Lifecycle.Recompute)
+
+	// 端到端串联阶段二 EvalBlock，确认含 '.'、纯数字、转义字符与中文的 Map key 均可准确回填
+	evaluated, err := parser.EvalBlock(&EvalReq{
+		Config:           web.Config,
+		PendingExprs:     web.PendingExprs,
+		DependencyStates: map[string]map[string]any{"tencentcloud_vpc.main": {"id": "vpc-123"}},
+	})
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"tags": map[string]any{
+			"app.k8s.io/name": "vpc-123", "8080": "vpc-123", `a"b\c`: "vpc-123", "static": "ok",
+		},
+		"labels_map": map[string]any{
+			"app.k8s.io/instance": map[string]any{"env": "prod", "value": "vpc-123"},
+			"中文.标签":               map[string]any{"value": "vpc-123"},
+		},
+	}, evaluated)
 }
 
 // assertDecomposedHostBlock 检查 bkcmdb_host.web 节点的 Config、PendingExprs、DependsOn 和 Lifecycle。
@@ -270,7 +369,7 @@ func assertDecomposedHostBlock(t *testing.T, res *ParseResult) {
 		"bk_biz_id":       "data.bkcmdb_biz.target.bk_biz_id",
 		"bk_host_innerip": "tencentcloud_instance.web.private_ip",
 		"host_tag":        `"prod-${tencentcloud_instance.web.id}"`,
-		"tags.0.value":    "tencentcloud_subnet.app.id",
+		"tags[0].value":   "tencentcloud_subnet.app.id",
 	}, host.PendingExprs)
 	assert.Equal(t, []string{
 		"data.bkcmdb_biz.target",
@@ -280,7 +379,7 @@ func assertDecomposedHostBlock(t *testing.T, res *ParseResult) {
 	assert.Equal(t, &Lifecycle{
 		CreateBeforeDestroy: true,
 		PreventDestroy:      true,
-		IgnoreChanges:       []string{"operator", "tags.0.value"},
+		IgnoreChanges:       []string{"operator", "tags[0].value"},
 		ReplaceTriggeredBy:  []string{"tencentcloud_instance.web.image_id"},
 		Recompute:           []string{"bk_module_id"},
 	}, host.Lifecycle)

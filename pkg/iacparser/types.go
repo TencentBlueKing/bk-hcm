@@ -85,8 +85,8 @@ type ParseResult struct {
 //	        },
 //	    },
 //	    PendingExprs: map[string]string{
-//	        "subnet_id":    "module.network.tencentcloud_subnet.app.id",
-//	        "tags.0.value": "module.network.tencentcloud_subnet.app.id",
+//	        "subnet_id":     "module.network.tencentcloud_subnet.app.id",
+//	        "tags[0].value": "module.network.tencentcloud_subnet.app.id",
 //	    },
 //	}
 type Block struct {
@@ -104,7 +104,8 @@ type Block struct {
 	DependsOn []string `json:"depends_on"`
 	// Config 阶段一算出来的静态配置参数；如果嵌套结构里有动态字段，对应位置会先填 nil 占位
 	Config map[string]any `json:"config"`
-	// PendingExprs 留到阶段二再算的动态表达式，key 是顶层字段名或点号路径（如 "subnet_id"、"tags.0.value"），value 是改写后的表达式
+	// PendingExprs 留到阶段二再算的动态表达式，key 是顶层字段名或结构化路径（如 "subnet_id"、"tags[0].value"、
+	// `labels_map["app.k8s.io/name"]["value"]`），value 是改写后的表达式
 	PendingExprs map[string]string `json:"pending_exprs,omitempty"`
 	// Lifecycle 从块内提取出来的 lifecycle 配置，不会放进业务 Config
 	Lifecycle *Lifecycle `json:"lifecycle,omitempty"`
@@ -116,11 +117,13 @@ type Lifecycle struct {
 	CreateBeforeDestroy bool `json:"create_before_destroy,omitempty"`
 	// PreventDestroy 是否禁止删除该资源
 	PreventDestroy bool `json:"prevent_destroy,omitempty"`
-	// IgnoreChanges 更新时忽略对比的字段路径列表，比如 ["tags.created_at", "description"] 或 ["all"]
+	// IgnoreChanges 更新时忽略对比的字段路径列表，
+	// 比如 [`labels_map["app.k8s.io/name"].tag_id`, "tags[0].value", "description"] 或 ["all"]
 	IgnoreChanges []string `json:"ignore_changes,omitempty"`
 	// ReplaceTriggeredBy 触发当前资源重建的上游资源或属性引用列表，同时会自动加进 Block.DependsOn
 	ReplaceTriggeredBy []string `json:"replace_triggered_by,omitempty"`
-	// Recompute 更新时需要重置为 null 让插件重新计算默认值的字段名列表
+	// Recompute 更新时需要重置为 null 让插件重新计算默认值的属性路径列表，
+	// 比如 ["bk_module_id", `labels_map["app.k8s.io/name"].tag_id`]
 	Recompute []string `json:"recompute,omitempty"`
 }
 
@@ -134,8 +137,8 @@ type Lifecycle struct {
 //	        "tags": []any{map[string]any{"key": "vpc", "value": nil}},
 //	    },
 //	    PendingExprs: map[string]string{
-//	        "vpc_id":       "tencentcloud_vpc.main.id",
-//	        "tags.0.value": "tencentcloud_vpc.main.id",
+//	        "vpc_id":        "tencentcloud_vpc.main.id",
+//	        "tags[0].value": "tencentcloud_vpc.main.id",
 //	    },
 //	    DependencyStates: map[string]map[string]any{
 //	        "tencentcloud_vpc.main": {"id": "vpc-12345"},
@@ -144,7 +147,7 @@ type Lifecycle struct {
 type EvalReq struct {
 	// Config 阶段一生成的静态配置，EvalBlock 内部会先做深拷贝，不会改入参
 	Config map[string]any `json:"config"`
-	// PendingExprs 待求值的表达式映射，key 为顶层字段名或点号路径
+	// PendingExprs 待求值的表达式映射，key 为顶层字段名或结构化路径（如 "tags[0].value"、`labels_map["env"]["value"]`）
 	PendingExprs map[string]string `json:"pending_exprs"`
 	// DependencyStates 上游依赖节点的运行结果，key 是上游节点的 BlockID，value 是该节点的属性字典
 	DependencyStates map[string]map[string]any `json:"dependency_states"`

@@ -22,7 +22,6 @@ package iacparser
 import (
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 
 	"hcm/pkg/criteria/enumor"
@@ -151,7 +150,8 @@ func decomposeImportBlock(imp *hclsyntax.Block, ctx *moduleEvalCtx) (*Block, err
 // 块里的属性会按是否依赖其他资源分开处理：
 //  1. 纯静态属性（字面量、var、local）：直接算出值放进 Config
 //  2. 顶层动态属性（引用了其他资源的输出）：把引用路径改写成源头节点的 BlockID，放进 PendingExprs，留到阶段二求值
-//  3. 嵌套块/列表里的动态字段：在 Config 里先把外层结构建好、动态位置填 nil 占位，再用 "tags.0.value" 这种点号路径记到 PendingExprs
+//  3. 嵌套块/列表/对象里的动态字段：在 Config 里先把外层结构建好、动态位置填 nil 占位，
+//     再用结构化路径（如 "tags[0].value"、`labels_map["app.k8s.io/name"]["value"]`）记到 PendingExprs
 //  4. lifecycle 和 depends_on：提取到 Block 对应字段，不放进业务 Config
 func decomposeNodeBlockInstance(node *hclsyntax.Block, inst instanceDesc, ctx *moduleEvalCtx) (*Block, error) {
 	instCtx := ctx.withInstanceVar(inst)
@@ -229,7 +229,7 @@ func buildModuleNodeID(kind enumor.BlockKind, typeName, name, suffix string) str
 
 // decomposeBodyAttributes 遍历块内的属性：
 // 静态属性直接写进 targetMap；动态属性如果是顶层字段（dotPrefix == ""）只记进 pendingExprs，
-// 如果是嵌套子块里的字段（比如 dotPrefix == "tags.0"），会在 targetMap 里填 nil 占位并记进 pendingExprs["tags.0.value"]。
+// 如果是嵌套子块里的字段（比如 dotPrefix == "tags[0]"），会在 targetMap 里填 nil 占位并记进 pendingExprs["tags[0].value"]。
 func decomposeBodyAttributes(body *hclsyntax.Body, dotPrefix string, targetMap map[string]any,
 	pendingExprs map[string]string, ctx *moduleEvalCtx) (map[string]any, map[string]string, []string, error) {
 
@@ -286,7 +286,7 @@ func decomposeBodyAttributes(body *hclsyntax.Body, dotPrefix string, targetMap m
 //
 //	属性：network_info = { zone = "ap-guangzhou-3", subnet_id = tencentcloud_subnet.app.id }
 //	结果：targetMap["network_info"] = {"zone": "ap-guangzhou-3", "subnet_id": nil}
-//	     pendingExprs["network_info.subnet_id"] = "tencentcloud_subnet.app.id"
+//	     pendingExprs[`network_info["subnet_id"]`] = "tencentcloud_subnet.app.id"
 func tryDecomposeStructuredAttr(expr hclsyntax.Expression, path string, keyName string, targetMap map[string]any,
 	pendingExprs map[string]string, ctx *moduleEvalCtx) (map[string]any, map[string]string, []string, bool, error) {
 
@@ -317,7 +317,7 @@ func tryDecomposeStructuredAttr(expr hclsyntax.Expression, path string, keyName 
 	sliceVal := make([]any, 0, len(tupExpr.Exprs))
 	var deps []string
 	for i, elem := range tupExpr.Exprs {
-		elemPath := fmt.Sprintf("%s.%d", path, i)
+		elemPath := fmt.Sprintf("%s[%d]", path, i)
 		var subMap map[string]any
 		var subDeps []string
 		var err error
@@ -334,7 +334,8 @@ func tryDecomposeStructuredAttr(expr hclsyntax.Expression, path string, keyName 
 	return targetMap, pendingExprs, deps, true, nil
 }
 
-// decomposeObjectConsSkeleton 拆解单个内联对象表达式：静态字段直接放进 map，动态字段填 nil 并把点号路径记进 pendingExprs。
+// decomposeObjectConsSkeleton 递归拆解内联对象表达式：静态字段直接放进 map，
+// 动态字段填 nil 并把 ["key"] 形式的路径记进 pendingExprs。
 func decomposeObjectConsSkeleton(objExpr *hclsyntax.ObjectConsExpr, prefix string, pendingExprs map[string]string,
 	ctx *moduleEvalCtx) (map[string]any, map[string]string, []string, error) {
 
@@ -345,7 +346,19 @@ func decomposeObjectConsSkeleton(objExpr *hclsyntax.ObjectConsExpr, prefix strin
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		leafPath := joinDotPath(prefix, k)
+		leafPath := joinMapKeyPath(prefix, k)
+		var subDeps []string
+		var handled bool
+		subMap, pendingExprs, subDeps, handled, err = tryDecomposeStructuredAttr(
+			item.ValueExpr, leafPath, k, subMap, pendingExprs, ctx,
+		)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if handled {
+			deps = append(deps, subDeps...)
+			continue
+		}
 		ev, err := evalExpr(item.ValueExpr, ctx)
 		if err != nil {
 			return nil, nil, nil, err
@@ -367,7 +380,7 @@ func decomposeObjectConsSkeleton(objExpr *hclsyntax.ObjectConsExpr, prefix strin
 
 // decomposeNestedBlocks 解析块内的嵌套子块：
 // 顶层 lifecycle {} 单独提取到 Block.Lifecycle；其余业务子块（比如多个同名 tags {}）按块名合并成 []any 切片放进 targetMap，
-// 子块内部路径按 "<块名>.<下标>"（如 "tags.0"、"tags.1"）递归处理。
+// 子块内部路径按 "<块名>[<下标>]"（如 "tags[0]"、"tags[1]"）递归处理。
 //
 // 举例：
 //
@@ -377,7 +390,7 @@ func decomposeObjectConsSkeleton(objExpr *hclsyntax.ObjectConsExpr, prefix strin
 //	  lifecycle { prevent_destroy = true }
 //	转换结果：
 //	  targetMap["tags"] = [{"key": "subnet_id", "value": nil}, {"key": "env", "value": "prod"}]
-//	  pendingExprs["tags.0.value"] = "tencentcloud_subnet.app.id"
+//	  pendingExprs["tags[0].value"] = "tencentcloud_subnet.app.id"
 //	  lc = &Lifecycle{PreventDestroy: true}（不放进 targetMap）
 func decomposeNestedBlocks(body *hclsyntax.Body, dotPrefix string, targetMap map[string]any,
 	pendingExprs map[string]string, ctx *moduleEvalCtx) (map[string]any, map[string]string,
@@ -406,13 +419,13 @@ func decomposeNestedBlocks(body *hclsyntax.Body, dotPrefix string, targetMap map
 		grouped[blk.Type] = append(grouped[blk.Type], blk)
 	}
 
-	// 2. 按组遍历同名子块：将第 idx 个子块的路径前缀拼成 "<块名>.<idx>"（如 "tags.0"、"tags.1"），
+	// 2. 按组遍历同名子块：将第 idx 个子块的路径前缀拼成 "<块名>[<idx>]"（如 "tags[0]"、"tags[1]"），
 	// 依次解析子块内的属性和更深层嵌套子块，最后组装成 []any 切片写入 targetMap[blkType]。
 	for _, blkType := range blockOrder {
 		blks := grouped[blkType]
 		sliceOut := make([]any, 0, len(blks))
 		for idx, subBlk := range blks {
-			subPrefix := fmt.Sprintf("%s.%d", joinDotPath(dotPrefix, blkType), idx)
+			subPrefix := fmt.Sprintf("%s[%d]", joinDotPath(dotPrefix, blkType), idx)
 			subMap := make(map[string]any)
 			var aDeps, nDeps []string
 			var err error
@@ -531,7 +544,7 @@ func evalStaticStringSlice(expr hclsyntax.Expression, ctx *moduleEvalCtx) ([]str
 	return out, nil
 }
 
-// parseIgnoreChanges 解析 lifecycle.ignore_changes，支持写 all 或属性列表（如 [tags["env"], "memo"] -> ["tags.env", "memo"]）。
+// parseIgnoreChanges 解析 lifecycle.ignore_changes，支持写 all 或属性列表（如 [tags["env"], data_disks[0].kms_key_id, "memo"]）。
 func parseIgnoreChanges(expr hclsyntax.Expression, ctx *moduleEvalCtx) ([]string, error) {
 	// ScopeTraversalExpr 对应不加引号的裸关键字写法 ignore_changes = all
 	st, ok := expr.(*hclsyntax.ScopeTraversalExpr)
@@ -554,22 +567,12 @@ func parseIgnoreChanges(expr hclsyntax.Expression, ctx *moduleEvalCtx) ([]string
 	return out, nil
 }
 
-// normalizeIgnoreChangeItem 把 ignore_changes 里的每一项统一转成点号分隔路径，比如 tags["env"] 转成 "tags.env"。
+// normalizeIgnoreChangeItem 把 ignore_changes 里的每一项规范化成结构化路径，
+// 保留切片 [0] 与 Map ["key"] 括号语法（如 labels_map["app.k8s.io/name"].tag_id、tags[0].value），与 recompute 格式保持一致。
 func normalizeIgnoreChangeItem(item hclsyntax.Expression, ctx *moduleEvalCtx) (string, error) {
 	segs, ok, err := tryParseRefChain(item, ctx)
 	if err == nil && ok && len(segs) > 0 {
-		var parts []string
-		for _, s := range segs {
-			parts = append(parts, s.Name)
-			for _, idx := range s.Indices {
-				if idx.IsInt {
-					parts = append(parts, strconv.Itoa(idx.IntVal))
-					continue
-				}
-				parts = append(parts, idx.StrVal)
-			}
-		}
-		return strings.Join(parts, "."), nil
+		return formatPathSegments(segs), nil
 	}
 	ev, err := evalExpr(item, ctx)
 	if err != nil || ev.isPending || ev.ctyVal.Type() != cty.String {
@@ -650,10 +653,55 @@ func resolveDependsOnTarget(segs []addrSegment, ctx *moduleEvalCtx) ([]string, e
 	return ev.deps, nil
 }
 
-// joinDotPath 用点号拼接路径前缀和字段名，比如 joinDotPath("tags.0", "value") 返回 "tags.0.value"。
+// joinDotPath 用点号拼接路径前缀和字段名，比如 joinDotPath("tags[0]", "value") 返回 "tags[0].value"。
 func joinDotPath(prefix, name string) string {
 	if prefix == "" {
 		return name
 	}
 	return prefix + "." + name
+}
+
+// joinMapKeyPath 用 ["key"] 形式拼接对象/Map 路径，比如 joinMapKeyPath("labels_map", "app.k8s.io/name")
+// 返回 `labels_map["app.k8s.io/name"]`。
+func joinMapKeyPath(prefix, key string) string {
+	return fmt.Sprintf("%s[%s]", prefix, quoteMapKey(key))
+}
+
+// formatPathSegments 把地址段切片格式化成标准属性路径，保留 [0] 与 ["key"] 括号索引（兼容含 '.' 或非 ASCII 的 map key）。
+func formatPathSegments(segs []addrSegment) string {
+	parts := make([]string, len(segs))
+	for i, s := range segs {
+		if len(s.Indices) == 0 {
+			parts[i] = s.Name
+			continue
+		}
+		var sb strings.Builder
+		sb.WriteString(s.Name)
+		for _, idx := range s.Indices {
+			if idx.IsInt {
+				sb.WriteString(fmt.Sprintf("[%d]", idx.IntVal))
+				continue
+			}
+			sb.WriteByte('[')
+			sb.WriteString(quoteMapKey(idx.StrVal))
+			sb.WriteByte(']')
+		}
+		parts[i] = sb.String()
+	}
+	return strings.Join(parts, ".")
+}
+
+// quoteMapKey 将 map key 包装为双引号字面量，仅转义 '\\' 与 '"'（与 hc-service recompute 路径解析规则保持一致）。
+func quoteMapKey(key string) string {
+	var sb strings.Builder
+	sb.Grow(len(key) + 2)
+	sb.WriteByte('"')
+	for i := 0; i < len(key); i++ {
+		if key[i] == '\\' || key[i] == '"' {
+			sb.WriteByte('\\')
+		}
+		sb.WriteByte(key[i])
+	}
+	sb.WriteByte('"')
+	return sb.String()
 }

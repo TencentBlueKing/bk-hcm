@@ -109,8 +109,8 @@ func buildBenchmarkEvalReq() *EvalReq {
 			"bk_host_innerip": "module.app.tencentcloud_instance.web.private_ip",
 			"bk_biz_id":       "tostring(data.bkcmdb_biz.target.bk_biz_id)",
 			"cluster_label":   `upper(join("-", [module.cluster.tencentcloud_tke.main.name, module.network.import.tencentcloud_vpc.existing.id]))`,
-			"tags.0.value":    "module.network.tencentcloud_subnet.app.id",
-			"tags.1.value":    "module.network.import.tencentcloud_vpc.existing.id",
+			"tags[0].value":   "module.network.tencentcloud_subnet.app.id",
+			"tags[1].value":   "module.network.import.tencentcloud_vpc.existing.id",
 		},
 		DependencyStates: map[string]map[string]any{
 			"data.bkcmdb_biz.target":                          {"bk_biz_id": 213},

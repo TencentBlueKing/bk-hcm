@@ -65,15 +65,15 @@ func (p *parserImpl) Parse(req *ParseReq) (*ParseResult, error) {
 
 // EvalBlock 执行阶段二单节点求值：
 // 先把 req.Config 深拷贝一份避免改动调用方入参，然后把上游节点的运行结果（req.DependencyStates）组装成 HCL 变量树，
-// 依次算出 req.PendingExprs 里每条表达式的值，最后按顶层字段名或点号路径（如 "tags.0.value"）填回 Config 副本。
+// 依次算出 req.PendingExprs 里每条表达式的值，最后按顶层字段名或结构化路径（如 "tags[0].value"）填回 Config 副本。
 //
 // 举例：
 //
 //	输入：
 //	  Config: {"instance_name": "web-0", "tags": [{"key": "subnet", "value": nil}]}
 //	  PendingExprs: {
-//	      "subnet_id":    "module.network.tencentcloud_subnet.app.id",
-//	      "tags.0.value": "upper(module.network.tencentcloud_subnet.app.id)",
+//	      "subnet_id":     "module.network.tencentcloud_subnet.app.id",
+//	      "tags[0].value": "upper(module.network.tencentcloud_subnet.app.id)",
 //	  }
 //	  DependencyStates: {"module.network.tencentcloud_subnet.app": {"id": "subnet-abc"}}
 //	输出：

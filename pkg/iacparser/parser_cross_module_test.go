@@ -143,7 +143,7 @@ func TestParser_Parse_EndToEndAndDeterminism(t *testing.T) {
 	assert.Equal(t, map[string]string{
 		"bk_host_innerip": "module.app.tencentcloud_instance.web.private_ip",
 		"bk_biz_id":       "data.bkcmdb_biz.target.bk_biz_id",
-		"tags.0.value":    "module.network.tencentcloud_subnet.app.id",
+		"tags[0].value":   "module.network.tencentcloud_subnet.app.id",
 	}, host.PendingExprs)
 	assert.Equal(t, []string{"module.app.tencentcloud_instance.web.image_id"}, host.Lifecycle.ReplaceTriggeredBy)
 
