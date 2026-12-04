@@ -174,7 +174,7 @@ const settingInfo: FieldList = [
     name: '内存',
     render() {
       const ram = props.data?.extension?.flavor?.ram;
-      return ram && Number.isFinite(Number(ram)) ? `${Number(ram) / 1024} G` : '--';
+      return isNil(ram) || ram === '' ? '--' : `${ram} G`;
     },
   },
   {
