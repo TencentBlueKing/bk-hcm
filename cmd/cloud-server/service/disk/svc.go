@@ -30,6 +30,7 @@ import (
 	"hcm/cmd/cloud-server/service/common"
 	cloudproto "hcm/pkg/api/cloud-server/disk"
 	"hcm/pkg/api/core"
+	coredisk "hcm/pkg/api/core/cloud/disk"
 	"hcm/pkg/api/data-service/cloud"
 	"hcm/pkg/client"
 	dataservice "hcm/pkg/client/data-service"
@@ -125,6 +126,164 @@ func (svc *diskSvc) listDisk(cts *rest.Contexts, authHandler handler.ListAuthRes
 	}
 
 	return &cloudproto.DiskListResult{Details: details, Count: resp.Count}, nil
+}
+
+// ListDiskExt list disk with extension.
+func (svc *diskSvc) ListDiskExt(cts *rest.Contexts) (interface{}, error) {
+	return svc.listDiskExt(cts, handler.ListResourceAuthRes)
+}
+
+// ListBizDiskExt list biz disk with extension.
+func (svc *diskSvc) ListBizDiskExt(cts *rest.Contexts) (interface{}, error) {
+	return svc.listDiskExt(cts, handler.ListBizAuthRes)
+}
+
+func (svc *diskSvc) listDiskExt(cts *rest.Contexts, authHandler handler.ListAuthResHandler) (interface{}, error) {
+	vendor := enumor.Vendor(cts.PathParameter("vendor").String())
+	if err := vendor.Validate(); err != nil {
+		return nil, errf.NewFromErr(errf.InvalidParameter, err)
+	}
+
+	switch vendor {
+	case enumor.TCloud, enumor.Aws, enumor.Gcp, enumor.Azure, enumor.HuaWei:
+	default:
+		return nil, errf.Newf(errf.InvalidParameter, "unsupported disk vendor: %s", vendor)
+	}
+
+	req := new(cloudproto.DiskListReq)
+	if err := cts.DecodeInto(req); err != nil {
+		return nil, err
+	}
+	if err := req.Validate(); err != nil {
+		return nil, errf.NewFromErr(errf.InvalidParameter, err)
+	}
+
+	expr, noPermFlag, err := authHandler(cts, &handler.ListAuthResOption{
+		Authorizer: svc.authorizer, ResType: meta.Disk, Action: meta.Find, Filter: req.Filter})
+	if err != nil {
+		return nil, err
+	}
+	if noPermFlag {
+		return emptyDiskExtListResult(vendor), nil
+	}
+
+	expr, err = tools.And(expr, tools.EqualExpression("vendor", string(vendor)))
+	if err != nil {
+		return nil, errf.NewFromErr(errf.InvalidParameter, err)
+	}
+
+	listReq := &core.ListReq{Filter: expr, Page: req.Page}
+	ctx, header := cts.Kit.Ctx, cts.Kit.Header()
+
+	switch vendor {
+	case enumor.TCloud:
+		resp, err := svc.client.DataService().TCloud.ListDisk(ctx, header, listReq)
+		if err != nil {
+			return nil, err
+		}
+		return buildDiskExtListResult(cts.Kit, svc.client, resp.Details, resp.Count)
+	case enumor.Aws:
+		resp, err := svc.client.DataService().Aws.ListDisk(ctx, header, listReq)
+		if err != nil {
+			return nil, err
+		}
+		return buildDiskExtListResult(cts.Kit, svc.client, resp.Details, resp.Count)
+	case enumor.Gcp:
+		resp, err := svc.client.DataService().Gcp.ListDisk(ctx, header, listReq)
+		if err != nil {
+			return nil, err
+		}
+		return buildDiskExtListResult(cts.Kit, svc.client, resp.Details, resp.Count)
+	case enumor.Azure:
+		resp, err := svc.client.DataService().Azure.ListDisk(ctx, header, listReq)
+		if err != nil {
+			return nil, err
+		}
+		return buildDiskExtListResult(cts.Kit, svc.client, resp.Details, resp.Count)
+	case enumor.HuaWei:
+		resp, err := svc.client.DataService().HuaWei.ListDisk(ctx, header, listReq)
+		if err != nil {
+			return nil, err
+		}
+		return buildDiskExtListResult(cts.Kit, svc.client, resp.Details, resp.Count)
+	default:
+		return nil, errf.Newf(errf.InvalidParameter, "unsupported disk vendor: %s", vendor)
+	}
+}
+
+func emptyDiskExtListResult(vendor enumor.Vendor) interface{} {
+	switch vendor {
+	case enumor.TCloud:
+		return &cloudproto.DiskExtListResult[coredisk.TCloudExtension]{
+			Details: make([]*cloudproto.DiskExtResult[coredisk.TCloudExtension], 0),
+		}
+	case enumor.Aws:
+		return &cloudproto.DiskExtListResult[coredisk.AwsExtension]{
+			Details: make([]*cloudproto.DiskExtResult[coredisk.AwsExtension], 0),
+		}
+	case enumor.Gcp:
+		return &cloudproto.DiskExtListResult[coredisk.GcpExtension]{
+			Details: make([]*cloudproto.DiskExtResult[coredisk.GcpExtension], 0),
+		}
+	case enumor.Azure:
+		return &cloudproto.DiskExtListResult[coredisk.AzureExtension]{
+			Details: make([]*cloudproto.DiskExtResult[coredisk.AzureExtension], 0),
+		}
+	case enumor.HuaWei:
+		return &cloudproto.DiskExtListResult[coredisk.HuaWeiExtension]{
+			Details: make([]*cloudproto.DiskExtResult[coredisk.HuaWeiExtension], 0),
+		}
+	default:
+		return &cloudproto.DiskExtListResult[coredisk.AzureExtension]{
+			Details: make([]*cloudproto.DiskExtResult[coredisk.AzureExtension], 0),
+		}
+	}
+}
+
+func buildDiskExtListResult[T coredisk.Extension](kt *kit.Kit, cli *client.ClientSet,
+	disks []*coredisk.Disk[T], count uint64,
+) (*cloudproto.DiskExtListResult[T], error) {
+	if len(disks) == 0 {
+		return &cloudproto.DiskExtListResult[T]{
+			Count:   count,
+			Details: make([]*cloudproto.DiskExtResult[T], 0),
+		}, nil
+	}
+
+	diskIDs := make([]string, len(disks))
+	for idx, diskData := range disks {
+		diskIDs[idx] = diskData.ID
+	}
+
+	rels, err := cli.DataService().Global.ListDiskCvmRel(kt,
+		&core.ListReq{
+			Filter: tools.ContainersExpression("disk_id", diskIDs),
+			Page:   core.NewDefaultBasePage(),
+		})
+	if err != nil {
+		return nil, err
+	}
+
+	diskIDToCvmID := make(map[string]string)
+	for _, relData := range rels.Details {
+		diskIDToCvmID[relData.DiskID] = relData.CvmID
+	}
+
+	details := make([]*cloudproto.DiskExtResult[T], len(disks))
+	for idx, diskData := range disks {
+		// Gcp disk type 截取类型展示
+		if diskData.Vendor == string(enumor.Gcp) {
+			diskData.DiskType = extractGcpDiskType(diskData.DiskType)
+		}
+
+		details[idx] = &cloudproto.DiskExtResult[T]{
+			Disk:         diskData,
+			InstanceID:   diskIDToCvmID[diskData.ID],
+			InstanceType: "cvm",
+		}
+	}
+
+	return &cloudproto.DiskExtListResult[T]{Count: count, Details: details}, nil
 }
 
 // DeleteDisk 删除云盘.
