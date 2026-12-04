@@ -24,6 +24,7 @@ import (
 	cloudclient "hcm/cmd/hc-service/logics/cloud-adaptor"
 	httpplugin "hcm/cmd/hc-service/logics/iac-plugin/http-plugin"
 	"hcm/cmd/hc-service/logics/iac-plugin/router"
+	"hcm/cmd/hc-service/logics/iac-plugin/tf-plugin/pool"
 	ressync "hcm/cmd/hc-service/logics/res-sync"
 	"hcm/pkg/client"
 
@@ -40,4 +41,6 @@ type Capability struct {
 	HTTPPlugin *httpplugin.Service
 	// PluginRouter IaC 插件北向协议路由器。
 	PluginRouter *router.Service
+	// PoolRegistry tf 插件进程池注册表，未启用进程池或没有本地 tf 插件时为 nil。
+	PoolRegistry *pool.PluginRegistry
 }

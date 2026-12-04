@@ -402,6 +402,42 @@ hcservice:
       versionCheckIntervalSeconds: 60
       # 运行期版本检查连续落后多少个周期后退出
       versionCheckThreshold: 3
+      ## tf_provider 插件进程池，每个 tf 插件一个池，目前所有池使用以下参数，后续可能按插件类型差异化配置。
+      ## 池内不排队：没有可用进程时请求立即返回池忙。
+      ## 除 enabled 外，值为 0 表示使用进程池包内默认值
+      ##
+      pool:
+        # 是否启用，默认关闭：不创建池，也不拉起任何插件进程
+        enabled: false
+        # 单个插件池的进程数上限
+        maxProcesses: 4
+        # 单个进程同时服务的 lease 数
+        maxLeasesPerProcess: 4
+        # 保持的最少空闲进程数，回收只处理超出该值的部分
+        minIdleProcesses: 2
+        # 一次拉起插件进程的超时（秒）
+        startTimeoutSeconds: 30
+        # 一次 ConfigureProvider 的超时（秒）
+        configureTimeoutSeconds: 30
+        # 空闲超过该时长的进程才可能被回收（秒）
+        idleReclaimSeconds: 600
+        # 一次配置可被复用的时长（秒），须短于云凭证有效期
+        maxConfigAgeSeconds: 1800
+        # 池内巡检周期（秒）
+        checkIntervalSeconds: 30
+        # 按已启用插件建池、关池的检查周期（秒）
+        registryCheckIntervalSeconds: 5
+        # 按插件名覆盖进程数上限、单进程并发数、空闲下限，0 或不写表示沿用上面的值。
+        # 覆盖后的组合必须合法：某插件的 maxProcesses 小于默认的 minIdleProcesses 时，需同时覆盖该插件的
+        # minIdleProcesses，否则 hc-service 启动失败。示例：
+        # plugins:
+        #   tencentcloud:
+        #     maxProcesses: 6
+        #   alicloud:
+        #     maxProcesses: 2
+        #     minIdleProcesses: 1
+        #     maxLeasesPerProcess: 80
+        plugins: {}
     # http 插件配置
     http:
       # 是否启用 http 插件，不使用时设为 false 即可，tf_provider 插件不受影响
