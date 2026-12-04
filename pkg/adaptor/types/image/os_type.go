@@ -41,7 +41,7 @@ func GetOsTypeByPlatform(vendor enumor.Vendor, platform string) enumor.OsType {
 
 func getAzureOsTypeByPlatform(platform string) enumor.OsType {
 	switch platform {
-	case "CentOS":
+	case "CentOS", "almalinux", "almalinux-x86_64":
 		return enumor.LinuxOsType
 	case "WindowsServer":
 		return enumor.WindowsOsType
