@@ -1,4 +1,6 @@
 <script lang="ts" setup>
+import type { Cvm, ResourceDetailLabels, VendorResource } from '@/typings/resource-detail';
+import { extensionPath } from '@/views/resource/resource-manage/common/info/extension-path';
 import DetailInfo from '@/views/resource/resource-manage/common/info/detail-info';
 
 import { PropType } from 'vue';
@@ -10,9 +12,11 @@ import { formatIpList } from '../utils';
 
 const props = defineProps({
   data: {
-    type: Object as PropType<any>,
+    type: Object as PropType<VendorResource<Cvm, 'azure'> & ResourceDetailLabels>,
   },
 });
+
+const fieldPath = extensionPath<VendorResource<Cvm, 'azure'>>();
 
 const shortCutStr = (str: string) => {
   if (!str) return str;
@@ -46,7 +50,7 @@ const cvmInfo: FieldList = [
   {
     name: '可用区域',
     render() {
-      return props.data.zones;
+      return props.data.extension?.zones;
     },
   },
   {
@@ -73,8 +77,9 @@ const cvmInfo: FieldList = [
   {
     name: '实例销毁保护',
     prop: 'disable_api_termination',
-    render() {
-      return props.data.disable_api_termination ? '是' : '否';
+    render(value?: boolean) {
+      if (typeof value !== 'boolean') return '--';
+      return value ? '是' : '否';
     },
   },
   {
@@ -92,8 +97,8 @@ const netInfo: FieldList = [
   },
   {
     name: '接口名称',
-    prop: 'cloud_network_interface_ids',
-    render: () => shortCutStr(props.data.cloud_network_interface_ids[0]),
+    prop: fieldPath('extension.cloud_network_interface_ids'),
+    render: () => shortCutStr(props.data.extension?.cloud_network_interface_ids?.[0]),
   },
   {
     name: '私有IPv4地址',
