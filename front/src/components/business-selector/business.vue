@@ -119,7 +119,7 @@ defineExpose({
     :all-option-id="allOptionId"
     :show-select-all="showSelectAll"
     :multiple-mode="multipleMode ? multipleMode : multiple ? 'tag' : 'default'"
-    :class="{ 'hide-tag-close': !tagClearable }"
+    :class="['hcm-business-selector', { 'hide-tag-close': !tagClearable }]"
     :list="list"
     id-key="id"
     display-key="name"
@@ -133,6 +133,12 @@ defineExpose({
 </template>
 
 <style lang="scss" scoped>
+.hcm-business-selector {
+  :deep(.bk-select-tag-input) {
+    font-size: 12px;
+  }
+}
+
 .all-option-name {
   font-size: 12px;
 }

@@ -164,24 +164,6 @@ export default defineComponent({
       props.onViewDetail(props.idx);
     };
 
-    watch(
-      () => isExpanded.value,
-      async () => {
-        if (isExpanded.value) await getSchemeDetails();
-      },
-      {
-        immediate: true,
-      },
-    );
-
-    // 部署方案详情页里切换方案时重新拉数据
-    watch(
-      () => schemeStore.selectedSchemeIdx,
-      (idx) => {
-        if (+idx === props.idx) getSchemeDetails();
-      },
-    );
-
     const getSchemeDetails = async () => {
       // if (!tableData.value.length) {
       isLoading.value = true;
@@ -261,6 +243,24 @@ export default defineComponent({
       isLoading.value = false;
       // }
     };
+
+    watch(
+      () => isExpanded.value,
+      async () => {
+        if (isExpanded.value) await getSchemeDetails();
+      },
+      {
+        immediate: true,
+      },
+    );
+
+    // 部署方案详情页里切换方案时重新拉数据
+    watch(
+      () => schemeStore.selectedSchemeIdx,
+      (idx) => {
+        if (+idx === props.idx) getSchemeDetails();
+      },
+    );
 
     watch(
       () => props.idx,

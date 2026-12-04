@@ -11,14 +11,14 @@ import {
   MENU_BUSINESS_HOST_MANAGEMENT,
   MENU_RESOURCE,
   MENU_RESOURCE_MANAGE,
-  MENU_SCHEME,
   MENU_SERVICE,
   MENU_SERVICE_TICKET_MANAGEMENT,
 } from '@/constants/menu-symbol';
-import { businessViews, resourceViews, schemeViews, serviceViews } from '@/views';
+import { businessViews, resourceViews, serviceViews } from '@/views';
 import { resourceManageLegacy, resourceDetailLegacy } from '@/views/resource-manage/route-config';
 import { recyclebinRscLegacy } from '@/views/recyclebin/route-config';
 import { accountManageLegacy } from '@/views/account-manage/route-config';
+import { vendorConfigLegacy } from '@/views/vendor-config/route-config';
 import { operationLogRscLegacy } from '@/views/operation-log/route-config';
 import { billLegacy } from '@/views/bill/route-config';
 import { before as businessBeforeInterceptor } from './business-interceptor';
@@ -62,17 +62,12 @@ const routes: RouteRecordRaw[] = [
     redirect: { name: MENU_RESOURCE_MANAGE },
     children: resourceViews,
   },
-  {
-    name: MENU_SCHEME,
-    path: '/scheme',
-    redirect: { name: 'scheme-recommendation' },
-    children: schemeViews,
-  },
   ...resourceManageLegacy,
   ...resourceDetailLegacy,
   ...recyclebinRscLegacy,
   ...operationLogRscLegacy,
   ...accountManageLegacy,
+  ...vendorConfigLegacy,
   ...billLegacy,
   {
     path: '/',
@@ -101,10 +96,12 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
     to.meta.view = 'default';
     to.meta.errorMessage = '';
 
-    // 3. 检查 available（功能是否开放）
-    const { available } = to.meta;
-    const isAvailable = typeof available === 'function' ? available(to) : available;
-    if (isAvailable === false) {
+    // 3. 检查 available（功能是否开放）：遍历 matched 避免子路由 new Meta() 默认 available=true 覆盖父路由配置
+    const isAvailable = to.matched.every((record) => {
+      const { available } = record.meta;
+      return (typeof available === 'function' ? available(to) : available) !== false;
+    });
+    if (!isAvailable) {
       to.meta.view = 'notFound';
       next();
       return;
@@ -131,10 +128,11 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
   }
 });
 
-// accountStore.bizs 是业务 ID 的镜像（业务页由业务拦截器写入）；资源运营、资源选型与无归属页面清零，旧代码按它为空判断「非业务」
+// accountStore.bizs 是业务 ID 的镜像（业务页由业务拦截器写入）；资源运营与无归属页面清零，旧代码按它为空判断「非业务」
+// 资源选型已并入工作台（MENU_SERVICE），页面归属靠 matched[0] 判定，不再单独判断
 router.afterEach((to) => {
   const topMenuId = to.matched[0]?.name;
-  if (!topMenuId || topMenuId === MENU_RESOURCE || topMenuId === MENU_SCHEME) {
+  if (!topMenuId || topMenuId === MENU_RESOURCE) {
     useAccountStore().updateBizsId(0);
   }
 });
