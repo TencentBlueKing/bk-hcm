@@ -62,6 +62,8 @@ export default <T extends string>(
   const { whereAmI } = useWhereAmI();
   const accountStore = useAccountStore();
 
+  let latestRequest: Promise<unknown>;
+
   // 更新数据
   const triggerApi = () => {
     isLoading.value = true;
@@ -119,8 +121,11 @@ export default <T extends string>(
     // 用户如果传了，就用传入的获取数据的方法
     const method = apiMethod || getDefaultList;
     // 执行获取数据的逻辑
-    method()
+    const request: Promise<any> = method();
+    latestRequest = request;
+    request
       .then(([listResult, countResult]: [any, any]) => {
+        if (request !== latestRequest) return;
         const items: ResourceListItem[] = listResult?.data?.details || listResult?.data || [];
         const rows = Array.isArray(items)
           ? items.map((item) => {
@@ -134,10 +139,15 @@ export default <T extends string>(
           : [];
         datas.value = rows as Row[];
         // 如果传入了 extraResolveData 方法，则执行该方法, 对 datas 做额外的处理
-        typeof extraResolveData === 'function' && extraResolveData(datas.value).then((res) => (datas.value = res));
+        if (typeof extraResolveData === 'function') {
+          extraResolveData(datas.value).then((rows) => {
+            if (request === latestRequest) datas.value = rows;
+          });
+        }
         pagination.value.count = countResult?.data?.count || 0;
       })
       .finally(() => {
+        if (request !== latestRequest) return;
         isLoading.value = false;
         isFilter.value = false;
       });

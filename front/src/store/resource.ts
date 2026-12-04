@@ -3,8 +3,9 @@ import { defineStore } from 'pinia';
 import rollRequest from '@blueking/roll-request';
 import { useWhereAmI } from '@/hooks/useWhereAmI';
 import { VendorEnum } from '@/common/constant';
-import { FilterType } from '@/typings';
-import type { AttachedDisk, Eip, NetworkInterface, VendorResource } from '@/typings/resource-detail';
+import { QueryRuleOPEnum } from '@/typings';
+import type { FilterType, IListResData, IPageQuery, QueryFilterType, RulesItem } from '@/typings';
+import type { AttachedDisk, Disk, Eip, NetworkInterface, VendorResource } from '@/typings/resource-detail';
 // import { json2Query } from '@/common/util';
 
 const { BK_HCM_AJAX_URL_PREFIX } = window.PROJECT_CONFIG;
@@ -32,6 +33,17 @@ const getBusinessApiPath = (type?: string) => {
   }
   return '';
 };
+
+const isAzureVendorRule = (rule: RulesItem) =>
+  rule.field === 'vendor' && rule.op === QueryRuleOPEnum.EQ && rule.value === VendorEnum.AZURE;
+
+const isAzureDiskFilter = ({ op, rules }: QueryFilterType) =>
+  op === 'and' &&
+  rules.some(
+    (rule) =>
+      isAzureVendorRule(rule) ||
+      (rule.op === QueryRuleOPEnum.OR && rule.rules?.length && rule.rules.every(isAzureVendorRule)),
+  );
 
 export const useResourceStore = defineStore({
   id: 'resourceStore',
@@ -85,6 +97,20 @@ export const useResourceStore = defineStore({
       return http.post(`${BK_HCM_AJAX_URL_PREFIX}/api/v1/cloud/${getBusinessApiPath(type)}${type}/list`, data, {
         cancelPrevious: true,
       });
+    },
+    listDisks(data: { page: IPageQuery; filter: QueryFilterType }): Promise<IListResData<Disk[]>> {
+      if (!isAzureDiskFilter(data.filter)) return this.list(data, 'disks');
+
+      const url = `${BK_HCM_AJAX_URL_PREFIX}/api/v1/cloud/${getBusinessApiPath()}vendors/${
+        VendorEnum.AZURE
+      }/disks/list`;
+      const { count } = data.page;
+      const page = count ? { count, start: 0, limit: 0 } : data.page;
+      return http.post(
+        url,
+        { ...data, page },
+        { cancelPrevious: true, requestId: `post_${url}_${count ? 'count' : 'details'}` },
+      );
     },
     detail(type: string, id: number | string, vendor?: string) {
       if (vendor) {
