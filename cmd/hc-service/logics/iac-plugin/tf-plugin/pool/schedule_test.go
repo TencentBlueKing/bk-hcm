@@ -78,18 +78,39 @@ func pickPool(t *testing.T, maxProcs, maxLeases int, specs ...procSpec) *PluginP
 	return p
 }
 
-func TestPickRules(t *testing.T) {
+// pickCase 是 pickLocked 的一条期望。
+type pickCase struct {
+	name      string
+	maxProcs  int
+	maxLeases int
+	procs     []procSpec
+	wantAct   action
+	wantProc  uint64
+}
+
+func runPickCases(t *testing.T, cases []pickCase) {
+	t.Helper()
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := pickPool(t, c.maxProcs, c.maxLeases, c.procs...)
+
+			proc, act := p.pickLocked(testNow, "A")
+			assert.Equal(t, c.wantAct, act)
+			if c.wantProc == 0 {
+				assert.Nil(t, proc)
+				return
+			}
+			require.NotNil(t, proc)
+			assert.Equal(t, c.wantProc, proc.id)
+		})
+	}
+}
+
+func TestPickMatchedProcess(t *testing.T) {
 	fresh := time.Minute
 	expired := time.Hour
 
-	cases := []struct {
-		name      string
-		maxProcs  int
-		maxLeases int
-		procs     []procSpec
-		wantAct   action
-		wantProc  uint64
-	}{
+	runPickCases(t, []pickCase{
 		{
 			name: "empty pool creates", maxProcs: 2, maxLeases: 1,
 			wantAct: actionCreate,
@@ -178,6 +199,13 @@ func TestPickRules(t *testing.T) {
 			},
 			wantAct: actionBusy,
 		},
+	})
+}
+
+func TestPickPrepareAndReconfigure(t *testing.T) {
+	fresh := time.Minute
+
+	runPickCases(t, []pickCase{
 		{
 			name: "rule 2 waits for preparing same key", maxProcs: 2, maxLeases: 2,
 			procs: []procSpec{
@@ -246,22 +274,7 @@ func TestPickRules(t *testing.T) {
 			},
 			wantAct: actionBusy,
 		},
-	}
-
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			p := pickPool(t, c.maxProcs, c.maxLeases, c.procs...)
-
-			proc, act := p.pickLocked(testNow, "A")
-			assert.Equal(t, c.wantAct, act)
-			if c.wantProc == 0 {
-				assert.Nil(t, proc)
-				return
-			}
-			require.NotNil(t, proc)
-			assert.Equal(t, c.wantProc, proc.id)
-		})
-	}
+	})
 }
 
 func TestPickDrain(t *testing.T) {
