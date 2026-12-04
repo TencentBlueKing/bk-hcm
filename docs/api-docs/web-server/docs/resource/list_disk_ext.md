@@ -79,18 +79,18 @@ POST /api/v1/cloud/vendors/{vendor}/disks/list
       {
         "id": "000001uq",
         "vendor": "azure",
-        "account_id": "000001ab",
-        "name": "disk-azure-001",
-        "bk_biz_id": -1,
-        "cloud_id": "/subscriptions/xxx/resourceGroups/rg-test/providers/Microsoft.Compute/disks/disk-azure-001",
-        "region": "eastasia",
+        "account_id": "acct00001",
+        "name": "demo-disk-01",
+        "bk_biz_id": 0,
+        "cloud_id": "fake-cloud-id-00001",
+        "region": "fake-region-01",
         "zone": "",
-        "disk_size": 50,
-        "disk_type": "Premium_LRS",
+        "disk_size": 20,
+        "disk_type": "fake-disk-type",
         "status": "ATTACHED",
         "recycle_status": "",
         "is_system_disk": false,
-        "memo": null,
+        "memo": "abc",
         "creator": "admin",
         "reviser": "admin",
         "created_at": "2023-01-16T03:30:41Z",
@@ -98,12 +98,12 @@ POST /api/v1/cloud/vendors/{vendor}/disks/list
         "instance_type": "cvm",
         "instance_id": "000001us",
         "extension": {
-          "resource_group_name": "rg-test",
+          "resource_group_name": "fake-rg-01",
           "encrypted": false,
           "os_type": "Linux",
-          "sku_name": "Premium_LRS",
-          "sku_tier": "Premium",
-          "zones": ["1"]
+          "sku_name": "fake-sku",
+          "sku_tier": "fake-tier",
+          "zones": ["fake-zone-01"]
         }
       }
     ]
