@@ -1549,3 +1549,30 @@ func (c IaCPluginHTTPConfig) Validate() error {
 
 	return nil
 }
+
+// IacOrchestratorConfig defines iac-server orchestrator cron watch settings.
+type IacOrchestratorConfig struct {
+	// WatchIntervalSec 定时巡检推进非终态 iac_run 的周期（秒），必须大于 0。
+	WatchIntervalSec int `yaml:"watchIntervalSec"`
+	// MaxConcurrency 单轮巡检并发推进非终态 iac_run 的最大协程数，必须大于 0。
+	MaxConcurrency int `yaml:"maxConcurrency"`
+}
+
+func (c *IacOrchestratorConfig) trySetDefault() {
+	if c.WatchIntervalSec == 0 {
+		c.WatchIntervalSec = 2
+	}
+	if c.MaxConcurrency == 0 {
+		c.MaxConcurrency = 64
+	}
+}
+
+func (c IacOrchestratorConfig) validate() error {
+	if c.WatchIntervalSec <= 0 {
+		return fmt.Errorf("orchestrator.watchIntervalSec should be greater than 0, but got %d", c.WatchIntervalSec)
+	}
+	if c.MaxConcurrency <= 0 {
+		return fmt.Errorf("orchestrator.maxConcurrency should be greater than 0, but got %d", c.MaxConcurrency)
+	}
+	return nil
+}
