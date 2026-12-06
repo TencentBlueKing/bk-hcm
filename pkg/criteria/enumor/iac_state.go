@@ -82,3 +82,15 @@ func (k IacStateKind) Validate() error {
 		return fmt.Errorf("unsupported iac state kind: %s", k)
 	}
 }
+
+// ToBlockKind 将受管实例状态类别转换为编排器节点类型（BlockKind）。
+func (k IacStateKind) ToBlockKind() (BlockKind, bool) {
+	switch k {
+	case IacStateKindResource:
+		return BlockKindResource, true
+	case IacStateKindData:
+		return BlockKindData, true
+	default:
+		return "", false
+	}
+}
