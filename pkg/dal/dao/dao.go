@@ -163,6 +163,7 @@ type Set interface {
 	IacSpec() daoiac.IacSpec
 	IacSpecNode() daoiac.IacSpecNode
 	IacState() daoiac.IacState
+	IacRun() daoiac.IacRun
 
 	Txn() *Txn
 }

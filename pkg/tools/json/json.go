@@ -21,6 +21,7 @@
 package json
 
 import (
+	"bytes"
 	"strings"
 
 	jsoniter "github.com/json-iterator/go"
@@ -62,4 +63,11 @@ func Unmarshal(data []byte, v interface{}) error {
 func UnmarshalArray(items []string, result interface{}) error {
 	strArrJSON := "[" + strings.Join(items, ",") + "]"
 	return iteratorJson.Unmarshal([]byte(strArrJSON), result)
+}
+
+// IsNullOrEmpty reports whether raw represents an empty or JSON null value (ignoring surrounding whitespace).
+// An explicit empty container such as "[]" or "{}" returns false.
+func IsNullOrEmpty(raw []byte) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
 }
