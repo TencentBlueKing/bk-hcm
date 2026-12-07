@@ -44,7 +44,7 @@ func InitService(c *capability.Capability) {
 	initPluginInstanceService(c, h)
 	h.Load(c.WebService)
 
-	// 北向路由请求体可能含敏感配置，单独使用禁用请求体日志的 Handler 注册。
+	// 北向路由会开启 Handler 级的 WithoutBodyLog，新建独立 Handler 避免影响上面插件管理路由的请求体日志。
 	nb := rest.NewHandler()
 	s.initNorthboundRoutes(nb)
 	nb.Load(c.WebService)
