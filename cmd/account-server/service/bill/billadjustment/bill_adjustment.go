@@ -61,11 +61,8 @@ func (b *billAdjustmentSvc) CreateBillAdjustmentItem(cts *rest.Contexts) (any, e
 		return nil, err
 	}
 
-	// 1. 校验一级账号和二级账号是否存在并匹配
-	summaryRootListReq := &dsbill.BillSummaryRootListReq{
-		Filter: tools.ExpressionAnd(tools.RuleEqual("root_account_id", req.RootAccountID)),
-		Page:   core.NewDefaultBasePage(),
-	}
+	// 1. 校验一级账号和二级账号是否存在并匹配，查询该一级账号币种非空的最新汇总记录（兼容未来月份尚无汇总的场景）
+	summaryRootListReq := buildSummaryRootListReq(req.RootAccountID)
 	summaryRootResp, err := b.client.DataService().Global.Bill.ListBillSummaryRoot(cts.Kit, summaryRootListReq)
 	if err != nil {
 		logs.Errorf("fail to list summary root for create adjustment, err: %v, rid: %s", err, cts.Kit.Rid)
@@ -91,6 +88,22 @@ func (b *billAdjustmentSvc) CreateBillAdjustmentItem(cts *rest.Contexts) (any, e
 	return result, nil
 }
 
+// buildSummaryRootListReq 构建查询一级账号币种非空的最新汇总记录请求。
+func buildSummaryRootListReq(rootAccountID string) *dsbill.BillSummaryRootListReq {
+	return &dsbill.BillSummaryRootListReq{
+		Filter: tools.ExpressionAnd(
+			tools.RuleEqual("root_account_id", rootAccountID),
+			tools.RuleNotEqual("currency", ""),
+		),
+		Page: &core.BasePage{
+			Start: 0,
+			Limit: 1,
+			Sort:  "created_at",
+			Order: core.Descending,
+		},
+	}
+}
+
 func (b *billAdjustmentSvc) convBillAdjustmentCreate(kt *kit.Kit, summaryRoot *billcore.SummaryRoot,
 	req *bill.BatchBillAdjustmentItemCreateReq) ([]dsbill.BillAdjustmentItemCreateReq, error) {
 
@@ -104,7 +117,7 @@ func (b *billAdjustmentSvc) convBillAdjustmentCreate(kt *kit.Kit, summaryRoot *b
 			return nil, fmt.Errorf("root account id does not match, want: %s, given: %s",
 				summaryRoot.RootAccountID, item.RootAccountID)
 		}
-		if item.Currency != summaryRoot.Currency {
+		if !item.Currency.Equal(summaryRoot.Currency) {
 			return nil, fmt.Errorf("currency mismatch root account summary at idx %d, want: %s, got: %s",
 				i, summaryRoot.Currency, item.Currency)
 		}
