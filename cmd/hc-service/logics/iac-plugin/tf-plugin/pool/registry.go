@@ -36,6 +36,7 @@ import (
 	"hcm/pkg/iacplugin"
 	"hcm/pkg/kit"
 	"hcm/pkg/logs"
+	"hcm/pkg/metrics"
 )
 
 // PluginRegistryOptions defines options for creating a PluginRegistry.
@@ -101,8 +102,8 @@ func NewPluginRegistry(dataCli *dsset.Client, entries map[string]discovery.Plugi
 	}, nil
 }
 
-// StartSync starts the background loop that creates or closes pools based on enabled plugins.
-func (r *PluginRegistry) StartSync() {
+// StartRefresh starts the background loop that creates or closes pools based on enabled plugins.
+func (r *PluginRegistry) StartRefresh() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -111,7 +112,7 @@ func (r *PluginRegistry) StartSync() {
 	}
 
 	r.wg.Add(1)
-	go r.syncLoop()
+	go r.refreshLoop()
 }
 
 // GetPool returns the process pool for pluginName, or ErrPluginNotEnabled if unavailable.
@@ -126,7 +127,7 @@ func (r *PluginRegistry) GetPool(pluginName string) (*PluginPool, error) {
 	return p, nil
 }
 
-// Close stops background sync and closes all pools.
+// Close stops background refresh and closes all pools.
 func (r *PluginRegistry) Close(ctx context.Context) error {
 	r.mu.Lock()
 	if r.closed {
@@ -144,10 +145,27 @@ func (r *PluginRegistry) Close(ctx context.Context) error {
 	return closePools(ctx, pools)
 }
 
-func (r *PluginRegistry) syncLoop() {
+func (r *PluginRegistry) stats() map[string]metrics.PluginPoolStats {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	stats := make(map[string]metrics.PluginPoolStats, len(r.pools))
+	for name, p := range r.pools {
+		stats[name] = p.stats()
+	}
+	return stats
+}
+
+func (r *PluginRegistry) refreshLoop() {
 	defer r.wg.Done()
 
-	r.syncOnce()
+	if unregister, err := metrics.RegisterPluginPoolStats(r.stats); err != nil {
+		logs.Errorf("register plugin pool stats metrics failed, err: %v", err)
+	} else {
+		defer unregister()
+	}
+
+	r.refreshOnce()
 
 	ticker := time.NewTicker(r.opts.CheckInterval)
 	defer ticker.Stop()
@@ -157,12 +175,12 @@ func (r *PluginRegistry) syncLoop() {
 		case <-r.ctx.Done():
 			return
 		case <-ticker.C:
-			r.syncOnce()
+			r.refreshOnce()
 		}
 	}
 }
 
-func (r *PluginRegistry) syncOnce() {
+func (r *PluginRegistry) refreshOnce() {
 	if len(r.entries) == 0 {
 		return
 	}
@@ -181,22 +199,22 @@ func (r *PluginRegistry) syncOnce() {
 	)
 	records, err := r.dataCli.Global.IaCPlugin.ListAll(kt, expr, nil)
 	if err != nil {
-		logs.Warnf("list tf plugins failed, skip pool sync this round, err: %v, rid: %s", err, kt.Rid)
+		logs.Warnf("list tf plugins failed, skip pool refresh this round, err: %v, rid: %s", err, kt.Rid)
 		return
 	}
 
 	enabled, err := enabledPlugins(records)
 	if err != nil {
-		logs.Warnf("find enabled tf plugins failed, skip pool sync this round, err: %v, rid: %s", err, kt.Rid)
+		logs.Warnf("find enabled tf plugins failed, skip pool refresh this round, err: %v, rid: %s", err, kt.Rid)
 		return
 	}
 
-	if err = r.syncPools(kt, enabled); err != nil {
+	if err = r.refreshPools(kt, enabled); err != nil {
 		logs.Errorf("close pools failed, err: %v, rid: %s", err, kt.Rid)
 	}
 }
 
-func (r *PluginRegistry) syncPools(kt *kit.Kit, enabled map[string]bool) error {
+func (r *PluginRegistry) refreshPools(kt *kit.Kit, enabled map[string]bool) error {
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()

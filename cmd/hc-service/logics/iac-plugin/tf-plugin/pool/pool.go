@@ -27,7 +27,6 @@ import (
 	"sync"
 	"time"
 
-	"hcm/pkg/criteria/constant"
 	"hcm/pkg/kit"
 	"hcm/pkg/logs"
 	"hcm/pkg/metrics"
@@ -86,10 +85,6 @@ func NewPluginPool(opts Options) (*PluginPool, error) {
 		procs:         make(map[uint64]*pluginProcess),
 	}
 
-	if err := metrics.RegisterPluginPoolStats(p.pluginName, p.stats); err != nil {
-		logs.Errorf("register plugin %s pool stats metrics failed, err: %v", p.pluginName, err)
-	}
-
 	p.wg.Add(1)
 	go p.checkLoop()
 	return p, nil
@@ -113,10 +108,10 @@ func (p *PluginPool) Acquire(kt *kit.Kit, req AcquireRequest) (*Lease, error) {
 	return lease, err
 }
 
-func (p *PluginPool) acquire(kt *kit.Kit, req AcquireRequest) (*Lease, string, error) {
+func (p *PluginPool) acquire(kt *kit.Kit, req AcquireRequest) (*Lease, metrics.PluginPoolAcquireResult, error) {
 	binding, err := newBinding(req.InstanceID, req.Config)
 	if err != nil {
-		return nil, constant.TFPluginAcquireInvalidRequest, err
+		return nil, metrics.PluginPoolAcquireFailed, err
 	}
 
 	lease, prep, err := p.tryAcquire(binding, req.TriggerDrain)
@@ -124,7 +119,7 @@ func (p *PluginPool) acquire(kt *kit.Kit, req AcquireRequest) (*Lease, string, e
 	case err != nil:
 		return nil, acquireFailure(err), err
 	case lease != nil:
-		return lease, constant.TFPluginAcquireSuccess, nil
+		return lease, metrics.PluginPoolAcquireSuccess, nil
 	}
 	return p.waitPrepare(kt, binding.key, prep)
 }
@@ -156,7 +151,9 @@ func (p *PluginPool) tryAcquire(target *binding, triggerDrain bool) (*Lease, *pr
 	}
 }
 
-func (p *PluginPool) waitPrepare(kt *kit.Kit, key string, prep *prepare) (*Lease, string, error) {
+func (p *PluginPool) waitPrepare(kt *kit.Kit, key string, prep *prepare) (
+	*Lease, metrics.PluginPoolAcquireResult, error) {
+
 	ctx := kt.Ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -168,9 +165,9 @@ func (p *PluginPool) waitPrepare(kt *kit.Kit, key string, prep *prepare) (*Lease
 	select {
 	case <-prep.done:
 	case <-ctx.Done():
-		return nil, constant.TFPluginAcquireCanceled, ctx.Err()
+		return nil, metrics.PluginPoolAcquireFailed, ctx.Err()
 	case <-timer.C:
-		return nil, constant.TFPluginAcquireWaitTimeout, fmt.Errorf("%w: wait for plugin %s process to be prepared timeout",
+		return nil, metrics.PluginPoolAcquireBusy, fmt.Errorf("%w: wait for plugin %s process to be prepared timeout",
 			ErrPoolBusy, p.pluginName)
 	}
 
@@ -182,7 +179,7 @@ func (p *PluginPool) waitPrepare(kt *kit.Kit, key string, prep *prepare) (*Lease
 	if err != nil {
 		return nil, acquireFailure(err), err
 	}
-	return lease, constant.TFPluginAcquireSuccess, nil
+	return lease, metrics.PluginPoolAcquireSuccess, nil
 }
 
 func (p *PluginPool) takePrepared(key string) (*Lease, error) {

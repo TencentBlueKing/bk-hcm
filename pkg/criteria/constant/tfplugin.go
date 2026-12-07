@@ -75,30 +75,3 @@ const (
 	// TFPluginPoolShutdownTimeout 服务退出时关闭全部进程池的最长等待时间
 	TFPluginPoolShutdownTimeout = 10 * time.Second
 )
-
-// TF 插件进程池指标结果与状态常量
-const (
-	// TFPluginAcquireSuccess 申请进程名额成功
-	TFPluginAcquireSuccess = "success"
-	// TFPluginAcquireBusy 进程池无可用位置
-	TFPluginAcquireBusy = "busy"
-	// TFPluginAcquireWaitTimeout 等待同身份进程准备超时
-	TFPluginAcquireWaitTimeout = "wait_timeout"
-	// TFPluginAcquireBusinessError 插件配置校验或鉴权等业务错误
-	TFPluginAcquireBusinessError = "business_error"
-	// TFPluginAcquireProcessError 进程拉起或配置期间的进程侧错误
-	TFPluginAcquireProcessError = "process_error"
-	// TFPluginAcquireCanceled 调用方上下文取消
-	TFPluginAcquireCanceled = "canceled"
-	// TFPluginAcquireClosed 进程池已关闭
-	TFPluginAcquireClosed = "closed"
-	// TFPluginAcquireInvalidRequest 申请参数不合法
-	TFPluginAcquireInvalidRequest = "invalid_request"
-
-	// TFPluginDrainTriggered 成功触发一个进程进入腾位
-	TFPluginDrainTriggered = "triggered"
-	// TFPluginDrainLimited 腾位进程数已达上限
-	TFPluginDrainLimited = "limited"
-	// TFPluginDrainNoCandidate 无可腾位的运行中进程
-	TFPluginDrainNoCandidate = "no_candidate"
-)

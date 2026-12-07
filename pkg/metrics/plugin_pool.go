@@ -34,6 +34,18 @@ const (
 	labelResult = "result"
 )
 
+// PluginPoolAcquireResult represents the outcome category of a plugin pool Acquire call.
+type PluginPoolAcquireResult string
+
+const (
+	// PluginPoolAcquireSuccess indicates a process lease was acquired.
+	PluginPoolAcquireSuccess PluginPoolAcquireResult = "success"
+	// PluginPoolAcquireBusy indicates no process slot was available in time.
+	PluginPoolAcquireBusy PluginPoolAcquireResult = "busy"
+	// PluginPoolAcquireFailed indicates acquire failed due to an error or cancellation.
+	PluginPoolAcquireFailed PluginPoolAcquireResult = "failed"
+)
+
 type pluginPoolMetric struct {
 	acquireTotal *prometheus.CounterVec
 	leaseHold    *prometheus.HistogramVec
@@ -70,8 +82,8 @@ func initPluginPoolMetric() {
 			Namespace: Namespace,
 			Subsystem: PluginPoolSubSys,
 			Name:      "drains_total",
-			Help:      "the total drain attempts triggered when the pool has no free process, by result.",
-		}, []string{labelPlugin, labelResult})
+			Help:      "the total process drains triggered when the pool has no free process.",
+		}, []string{labelPlugin})
 		Register().MustRegister(m.drainTotal)
 
 		pluginPool = m
@@ -79,9 +91,9 @@ func initPluginPoolMetric() {
 }
 
 // IncPluginPoolAcquire records one Acquire call.
-func IncPluginPoolAcquire(plugin, result string) {
+func IncPluginPoolAcquire(plugin string, result PluginPoolAcquireResult) {
 	initPluginPoolMetric()
-	pluginPool.acquireTotal.WithLabelValues(plugin, result).Inc()
+	pluginPool.acquireTotal.WithLabelValues(plugin, string(result)).Inc()
 }
 
 // ObservePluginPoolLeaseHold records how long one lease was held.
@@ -90,10 +102,10 @@ func ObservePluginPoolLeaseHold(plugin string, hold time.Duration) {
 	pluginPool.leaseHold.WithLabelValues(plugin).Observe(hold.Seconds())
 }
 
-// IncPluginPoolDrain records one drain attempt.
-func IncPluginPoolDrain(plugin, result string) {
+// IncPluginPoolDrain records one triggered process drain.
+func IncPluginPoolDrain(plugin string) {
 	initPluginPoolMetric()
-	pluginPool.drainTotal.WithLabelValues(plugin, result).Inc()
+	pluginPool.drainTotal.WithLabelValues(plugin).Inc()
 }
 
 // PluginPoolStats represents a point-in-time snapshot of a plugin process pool.
@@ -105,14 +117,24 @@ type PluginPoolStats struct {
 	MaxLeasesPerProcess int
 }
 
-// RegisterPluginPoolStats registers gauge collector metrics for a plugin process pool.
-func RegisterPluginPoolStats(plugin string, stats func() PluginPoolStats) error {
-	c := newPluginPoolCollector(plugin, stats)
-	return Register().Register(c)
+// RegisterPluginPoolStats registers a single gauge collector for all plugin process pools
+// and returns an idempotent unregister function to be called when the registry closes.
+func RegisterPluginPoolStats(stats func() map[string]PluginPoolStats) (func(), error) {
+	c := newPluginPoolCollector(stats)
+	reg := Register()
+	if err := reg.Register(c); err != nil {
+		return nil, err
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			reg.Unregister(c)
+		})
+	}, nil
 }
 
 type pluginPoolCollector struct {
-	stats func() PluginPoolStats
+	stats func() map[string]PluginPoolStats
 
 	processes      *prometheus.Desc
 	draining       *prometheus.Desc
@@ -121,20 +143,19 @@ type pluginPoolCollector struct {
 	maxLeases      *prometheus.Desc
 }
 
-func newPluginPoolCollector(plugin string, stats func() PluginPoolStats) *pluginPoolCollector {
-	l := prometheus.Labels{labelPlugin: plugin}
+func newPluginPoolCollector(stats func() map[string]PluginPoolStats) *pluginPoolCollector {
 	return &pluginPoolCollector{
 		stats:          stats,
-		processes:      newPluginPoolDesc("processes", "the number of plugin processes by state.", l, LabelState),
-		draining:       newPluginPoolDesc("draining_processes", "the number of processes being drained.", l),
-		inflightLeases: newPluginPoolDesc("inflight_leases", "the number of leases not yet released.", l),
-		maxProcesses:   newPluginPoolDesc("max_processes", "the configured max processes of the pool.", l),
-		maxLeases:      newPluginPoolDesc("max_leases_per_process", "the configured max leases per process.", l),
+		processes:      newPluginPoolDesc("processes", "the number of plugin processes by state.", labelPlugin, LabelState),
+		draining:       newPluginPoolDesc("draining_processes", "the number of processes being drained.", labelPlugin),
+		inflightLeases: newPluginPoolDesc("inflight_leases", "the number of leases not yet released.", labelPlugin),
+		maxProcesses:   newPluginPoolDesc("max_processes", "the configured max processes of the pool.", labelPlugin),
+		maxLeases:      newPluginPoolDesc("max_leases_per_process", "the configured max leases per process.", labelPlugin),
 	}
 }
 
-func newPluginPoolDesc(name, help string, constLabels prometheus.Labels, labels ...string) *prometheus.Desc {
-	return prometheus.NewDesc(prometheus.BuildFQName(Namespace, PluginPoolSubSys, name), help, labels, constLabels)
+func newPluginPoolDesc(name, help string, labels ...string) *prometheus.Desc {
+	return prometheus.NewDesc(prometheus.BuildFQName(Namespace, PluginPoolSubSys, name), help, labels, nil)
 }
 
 // Describe implements prometheus.Collector.
@@ -148,13 +169,13 @@ func (c *pluginPoolCollector) Describe(ch chan<- *prometheus.Desc) {
 
 // Collect implements prometheus.Collector.
 func (c *pluginPoolCollector) Collect(ch chan<- prometheus.Metric) {
-	s := c.stats()
-
-	for state, n := range s.Processes {
-		ch <- prometheus.MustNewConstMetric(c.processes, prometheus.GaugeValue, float64(n), state)
+	for plugin, s := range c.stats() {
+		for state, n := range s.Processes {
+			ch <- prometheus.MustNewConstMetric(c.processes, prometheus.GaugeValue, float64(n), plugin, state)
+		}
+		ch <- prometheus.MustNewConstMetric(c.draining, prometheus.GaugeValue, float64(s.DrainingProcesses), plugin)
+		ch <- prometheus.MustNewConstMetric(c.inflightLeases, prometheus.GaugeValue, float64(s.InflightLeases), plugin)
+		ch <- prometheus.MustNewConstMetric(c.maxProcesses, prometheus.GaugeValue, float64(s.MaxProcesses), plugin)
+		ch <- prometheus.MustNewConstMetric(c.maxLeases, prometheus.GaugeValue, float64(s.MaxLeasesPerProcess), plugin)
 	}
-	ch <- prometheus.MustNewConstMetric(c.draining, prometheus.GaugeValue, float64(s.DrainingProcesses))
-	ch <- prometheus.MustNewConstMetric(c.inflightLeases, prometheus.GaugeValue, float64(s.InflightLeases))
-	ch <- prometheus.MustNewConstMetric(c.maxProcesses, prometheus.GaugeValue, float64(s.MaxProcesses))
-	ch <- prometheus.MustNewConstMetric(c.maxLeases, prometheus.GaugeValue, float64(s.MaxLeasesPerProcess))
 }

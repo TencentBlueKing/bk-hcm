@@ -64,9 +64,10 @@ type ProcessManager struct {
 	// tfLog is TF_LOG for the process started by this manager. Empty means ERROR.
 	tfLog string
 
-	executor *executor.PluginExecutor
-	codec    executor.ValueCodec
-	starting bool
+	executor             *executor.PluginExecutor
+	codec                executor.ValueCodec
+	disableShutdownWatch bool
+	starting             bool
 	// started stays set after a successful Start. Close does not clear it.
 	started bool
 }
@@ -94,6 +95,15 @@ func (m *ProcessManager) SetValueCodec(codec executor.ValueCodec) {
 	if m.executor != nil {
 		m.executor.SetCodec(codec)
 	}
+}
+
+// DisableShutdownWatch prevents Start from registering a global shutdown watcher.
+// Callers that manage process shutdown themselves (such as a process pool) should call
+// this before Start and close the manager during their own shutdown sequence.
+func (m *ProcessManager) DisableShutdownWatch() {
+	m.mu.Lock()
+	m.disableShutdownWatch = true
+	m.mu.Unlock()
 }
 
 // Start launches this manager's plugin process once. Another call returns an
@@ -128,9 +138,12 @@ func (m *ProcessManager) Start(ctx context.Context) (executor.Executor, error) {
 	exec.SetCodec(m.codec)
 	m.starting = false
 	m.started = true
+	watchShutdown := !m.disableShutdownWatch
 	m.mu.Unlock()
 	succeeded = true
-	m.watchShutdown()
+	if watchShutdown {
+		m.watchShutdown()
+	}
 	return exec, nil
 }
 

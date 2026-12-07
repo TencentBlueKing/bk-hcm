@@ -80,6 +80,7 @@ func (p *PluginPool) runCreate(proc *pluginProcess) {
 func (p *PluginPool) startProcess(kt *kit.Kit) (*tfruntime.ProcessManager, executor.Executor, error) {
 	manager := tfruntime.NewProcessManager(p.pluginName, p.execPath, nil, "", "")
 	manager.SetValueCodec(codec.Codec{})
+	manager.DisableShutdownWatch()
 
 	exec, err := manager.Start(kt.Ctx)
 	if err == nil && exec == nil {

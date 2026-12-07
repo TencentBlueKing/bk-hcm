@@ -78,6 +78,10 @@ func (p *PluginPool) checkOnce() {
 		delete(p.procs, proc.id)
 		p.finishPrepareLocked(proc, fmt.Errorf("%w: plugin %s process exited while preparing", ErrPoolBusy,
 			p.pluginName))
+		if proc.state != stateClosing && proc.manager != nil {
+			p.wg.Add(1)
+			go p.retryCloseExited(proc)
+		}
 	}
 	for _, proc := range unhealthy {
 		if p.procs[proc.id] == proc && proc.state == stateRunning {
@@ -86,6 +90,14 @@ func (p *PluginPool) checkOnce() {
 	}
 
 	p.reconcileIdleLocked(p.now())
+}
+
+func (p *PluginPool) retryCloseExited(proc *pluginProcess) {
+	defer p.wg.Done()
+
+	if err := proc.manager.Close(); err != nil {
+		logs.Warnf("close exited plugin %s process %d failed, err: %v", p.pluginName, proc.id, err)
+	}
 }
 
 func (p *PluginPool) processesWithManager() []*pluginProcess {

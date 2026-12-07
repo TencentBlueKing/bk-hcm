@@ -109,12 +109,12 @@ func newTestPluginRegistry(t *testing.T) *PluginRegistry {
 	return r
 }
 
-// TestPluginRegistrySyncAfterClose PluginRegistry 关闭后再执行同步不会登记新池。
-func TestPluginRegistrySyncAfterClose(t *testing.T) {
+// TestPluginRegistryRefreshAfterClose PluginRegistry 关闭后再刷新不会登记新池。
+func TestPluginRegistryRefreshAfterClose(t *testing.T) {
 	r := newTestPluginRegistry(t)
 	require.NoError(t, r.Close(context.Background()))
 
-	require.NoError(t, r.syncPools(kit.New(), map[string]bool{"tcloud": true}))
+	require.NoError(t, r.refreshPools(kit.New(), map[string]bool{"tcloud": true}))
 
 	_, err := r.GetPool("tcloud")
 	assert.ErrorIs(t, err, ErrPluginNotEnabled)
@@ -175,4 +175,28 @@ func TestPluginPoolConfig(t *testing.T) {
 
 	assert.Equal(t, opts.Pool, opts.poolConfig("other"), "plugin without override uses the default")
 	assert.Equal(t, 4, opts.Pool.MaxProcesses, "default is not modified by overrides")
+}
+
+// TestPluginRegistryStatsFollowsPoolLifecycle 汇总采集器随 r.pools 变化实时更新，停用关池后不再上报旧池，重建后采集新池。
+func TestPluginRegistryStatsFollowsPoolLifecycle(t *testing.T) {
+	r := newTestPluginRegistry(t)
+
+	first := pickPool(t, 2, 4, procSpec{id: 1, state: stateRunning, inflight: 1})
+	r.pools["tcloud"] = first
+
+	s := r.stats()
+	require.Contains(t, s, "tcloud")
+	assert.Equal(t, 2, s["tcloud"].MaxProcesses)
+	assert.Equal(t, 1, s["tcloud"].InflightLeases)
+	assert.Equal(t, 1, s["tcloud"].Processes[string(stateRunning)])
+
+	require.NoError(t, r.refreshPools(kit.New(), map[string]bool{}))
+	assert.True(t, first.closed)
+	assert.Empty(t, r.stats(), "disabled pool should disappear from stats immediately")
+
+	r.pools["tcloud"] = pickPool(t, 6, 4, procSpec{id: 1, state: stateRunning, inflight: 2})
+	s = r.stats()
+	require.Contains(t, s, "tcloud")
+	assert.Equal(t, 6, s["tcloud"].MaxProcesses)
+	assert.Equal(t, 2, s["tcloud"].InflightLeases)
 }

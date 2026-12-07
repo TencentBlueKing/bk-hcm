@@ -23,7 +23,6 @@ import (
 	"cmp"
 	"time"
 
-	"hcm/pkg/criteria/constant"
 	"hcm/pkg/logs"
 	"hcm/pkg/metrics"
 )
@@ -128,16 +127,17 @@ func (p *PluginPool) newLeaseLocked(proc *pluginProcess) *Lease {
 }
 
 func (p *PluginPool) triggerDrainLocked() {
-	proc, result := p.pickDrainLocked()
-	if proc != nil {
-		proc.draining = true
-		logs.Infof("plugin %s process %d starts draining, identity: %s, inflight: %d", p.pluginName, proc.id,
-			proc.binding.logKey(), proc.inflight)
+	proc := p.pickDrainLocked()
+	if proc == nil {
+		return
 	}
-	metrics.IncPluginPoolDrain(p.pluginName, result)
+	proc.draining = true
+	logs.Infof("plugin %s process %d starts draining, identity: %s, inflight: %d", p.pluginName, proc.id,
+		proc.binding.logKey(), proc.inflight)
+	metrics.IncPluginPoolDrain(p.pluginName)
 }
 
-func (p *PluginPool) pickDrainLocked() (*pluginProcess, string) {
+func (p *PluginPool) pickDrainLocked() *pluginProcess {
 	draining := 0
 	var target *pluginProcess
 	for _, proc := range p.procs {
@@ -153,14 +153,10 @@ func (p *PluginPool) pickDrainLocked() (*pluginProcess, string) {
 		}
 	}
 
-	switch {
-	case draining >= p.cfg.drainLimit():
-		return nil, constant.TFPluginDrainLimited
-	case target == nil:
-		return nil, constant.TFPluginDrainNoCandidate
-	default:
-		return target, constant.TFPluginDrainTriggered
+	if draining >= p.cfg.drainLimit() {
+		return nil
 	}
+	return target
 }
 
 func betterDrain(a, b *pluginProcess) bool {

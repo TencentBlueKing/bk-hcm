@@ -27,6 +27,7 @@ import (
 
 	"hcm/cmd/hc-service/logics/tfruntime/executor"
 	"hcm/pkg/criteria/constant"
+	"hcm/pkg/metrics"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -279,11 +280,10 @@ func TestPickPrepareAndReconfigure(t *testing.T) {
 
 func TestPickDrain(t *testing.T) {
 	cases := []struct {
-		name       string
-		maxProcs   int
-		procs      []procSpec
-		wantResult string
-		wantProc   uint64
+		name     string
+		maxProcs int
+		procs    []procSpec
+		wantProc uint64
 	}{
 		{
 			name: "picks lowest inflight", maxProcs: 4,
@@ -293,7 +293,7 @@ func TestPickDrain(t *testing.T) {
 				{id: 3, state: stateRunning, key: "C", inflight: 9},
 				{id: 4, state: stateRunning, key: "D", inflight: 2},
 			},
-			wantResult: constant.TFPluginDrainTriggered, wantProc: 2,
+			wantProc: 2,
 		},
 		{
 			name: "limited at half of max processes", maxProcs: 4,
@@ -302,14 +302,13 @@ func TestPickDrain(t *testing.T) {
 				{id: 2, state: stateRunning, key: "B", inflight: 2, draining: true},
 				{id: 3, state: stateRunning, key: "C", inflight: 9},
 			},
-			wantResult: constant.TFPluginDrainLimited,
 		},
 		{
 			name: "single process pool can drain", maxProcs: 1,
 			procs: []procSpec{
 				{id: 1, state: stateRunning, key: "A", inflight: 3},
 			},
-			wantResult: constant.TFPluginDrainTriggered, wantProc: 1,
+			wantProc: 1,
 		},
 		{
 			name: "skips draining and non running processes", maxProcs: 4,
@@ -319,7 +318,7 @@ func TestPickDrain(t *testing.T) {
 				{id: 3, state: stateClosing, inflight: 1},
 				{id: 4, state: stateRunning, key: "D", inflight: 7},
 			},
-			wantResult: constant.TFPluginDrainTriggered, wantProc: 4,
+			wantProc: 4,
 		},
 		{
 			name: "no candidate", maxProcs: 2,
@@ -327,7 +326,6 @@ func TestPickDrain(t *testing.T) {
 				{id: 1, state: stateStarting, key: "A", prepLeft: time.Minute},
 				{id: 2, state: stateClosing},
 			},
-			wantResult: constant.TFPluginDrainNoCandidate,
 		},
 	}
 
@@ -335,8 +333,7 @@ func TestPickDrain(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			p := pickPool(t, c.maxProcs, 10, c.procs...)
 
-			proc, result := p.pickDrainLocked()
-			assert.Equal(t, c.wantResult, result)
+			proc := p.pickDrainLocked()
 			if c.wantProc == 0 {
 				assert.Nil(t, proc)
 				return
@@ -397,19 +394,19 @@ func TestErrorClassification(t *testing.T) {
 	unavailable := p.unavailableError("configure", context.DeadlineExceeded)
 	assert.ErrorIs(t, unavailable, ErrPoolBusy)
 	assert.ErrorIs(t, unavailable, context.DeadlineExceeded)
-	assert.Equal(t, constant.TFPluginAcquireProcessError, acquireFailure(unavailable))
+	assert.Equal(t, metrics.PluginPoolAcquireFailed, acquireFailure(unavailable))
 
-	assert.Equal(t, constant.TFPluginAcquireBusy, acquireFailure(ErrPoolBusy))
-	assert.Equal(t, constant.TFPluginAcquireClosed, acquireFailure(ErrPoolClosed))
+	assert.Equal(t, metrics.PluginPoolAcquireBusy, acquireFailure(ErrPoolBusy))
+	assert.Equal(t, metrics.PluginPoolAcquireFailed, acquireFailure(ErrPoolClosed))
 
 	business := errors.Join(errors.New("configure plugin tcloud failed"), executor.ErrDiagnostic)
 	assert.NotErrorIs(t, business, ErrPoolBusy)
-	assert.Equal(t, constant.TFPluginAcquireBusinessError, acquireFailure(business))
+	assert.Equal(t, metrics.PluginPoolAcquireFailed, acquireFailure(business))
 
 	_, err := newBinding("", map[string]any{"secret_id": "x"})
 	assert.ErrorIs(t, err, ErrInvalidRequest)
 	assert.NotErrorIs(t, err, ErrPoolBusy)
-	assert.Equal(t, constant.TFPluginAcquireInvalidRequest, acquireFailure(err))
+	assert.Equal(t, metrics.PluginPoolAcquireFailed, acquireFailure(err))
 }
 
 func TestNewBinding(t *testing.T) {

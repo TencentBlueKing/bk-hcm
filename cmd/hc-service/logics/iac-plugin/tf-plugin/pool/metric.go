@@ -20,25 +20,14 @@
 package pool
 
 import (
-	"errors"
-
-	"hcm/pkg/criteria/constant"
 	"hcm/pkg/metrics"
 )
 
-func acquireFailure(err error) string {
-	switch {
-	case errors.Is(err, ErrPoolClosed):
-		return constant.TFPluginAcquireClosed
-	case errors.Is(err, ErrInvalidRequest):
-		return constant.TFPluginAcquireInvalidRequest
-	case isBusinessError(err):
-		return constant.TFPluginAcquireBusinessError
-	case err == ErrPoolBusy: //nolint:errorlint
-		return constant.TFPluginAcquireBusy
-	default:
-		return constant.TFPluginAcquireProcessError
+func acquireFailure(err error) metrics.PluginPoolAcquireResult {
+	if err == ErrPoolBusy { //nolint:errorlint
+		return metrics.PluginPoolAcquireBusy
 	}
+	return metrics.PluginPoolAcquireFailed
 }
 
 func (p *PluginPool) stats() metrics.PluginPoolStats {
