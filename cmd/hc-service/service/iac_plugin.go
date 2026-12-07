@@ -216,6 +216,7 @@ func toPoolOverrides(plugins map[string]cc.IaCPluginPoolOverride) map[string]poo
 	return overrides
 }
 
+// StartPluginPools 启动 tf 插件进程池的后台刷新。
 func (s *Service) StartPluginPools() {
 	if s.iacPlugin.poolRegistry != nil {
 		s.iacPlugin.poolRegistry.StartRefresh()
