@@ -1376,6 +1376,31 @@ type IaCPluginTFConfig struct {
 	VersionCheckIntervalSeconds uint `yaml:"versionCheckIntervalSeconds"`
 	// VersionCheckThreshold 运行期版本检查连续落后多少个周期后退出。
 	VersionCheckThreshold uint `yaml:"versionCheckThreshold"`
+	// Pool tf_provider 插件进程池配置。每个 tf 插件各自一个池，目前所有池使用这一份参数，
+	// 后续可能按插件类型差异化配置。
+	Pool IaCPluginPoolConfig `yaml:"pool"`
+}
+
+// IaCPluginPoolConfig tf_provider 插件进程池配置。
+type IaCPluginPoolConfig struct {
+	Enabled                      bool                             `yaml:"enabled"`
+	MaxProcesses                 int                              `yaml:"maxProcesses"`
+	MaxLeasesPerProcess          int                              `yaml:"maxLeasesPerProcess"`
+	MinIdleProcesses             int                              `yaml:"minIdleProcesses"`
+	StartTimeoutSeconds          uint                             `yaml:"startTimeoutSeconds"`
+	ConfigureTimeoutSeconds      uint                             `yaml:"configureTimeoutSeconds"`
+	IdleReclaimSeconds           uint                             `yaml:"idleReclaimSeconds"`
+	MaxConfigAgeSeconds          uint                             `yaml:"maxConfigAgeSeconds"`
+	CheckIntervalSeconds         uint                             `yaml:"checkIntervalSeconds"`
+	RegistryCheckIntervalSeconds uint                             `yaml:"registryCheckIntervalSeconds"`
+	Plugins                      map[string]IaCPluginPoolOverride `yaml:"plugins"`
+}
+
+// IaCPluginPoolOverride 单个插件池对默认参数的覆盖（0 表示沿用默认值）。
+type IaCPluginPoolOverride struct {
+	MaxProcesses        int `yaml:"maxProcesses"`
+	MaxLeasesPerProcess int `yaml:"maxLeasesPerProcess"`
+	MinIdleProcesses    int `yaml:"minIdleProcesses"`
 }
 
 // IaCPluginHTTPConfig defines http iac plugin config.
@@ -1424,6 +1449,7 @@ func (c *IaCPluginTFConfig) trySetDefault() {
 	if c.VersionCheckThreshold == 0 {
 		c.VersionCheckThreshold = defaultIaCPluginVersionCheckThreshold
 	}
+	c.Pool.trySetDefault()
 }
 
 func (c *IaCPluginHTTPConfig) trySetDefault() {
@@ -1436,6 +1462,31 @@ func (c *IaCPluginHTTPConfig) trySetDefault() {
 	if c.CheckFailureThreshold == 0 {
 		c.CheckFailureThreshold = defaultIaCPluginHTTPCheckThreshold
 	}
+}
+
+func (c *IaCPluginPoolConfig) trySetDefault() {
+	if c.MaxProcesses == 0 {
+		c.MaxProcesses = constant.DefaultTFPluginPoolMaxProcesses
+	}
+	if c.RegistryCheckIntervalSeconds == 0 {
+		c.RegistryCheckIntervalSeconds = constant.DefaultTFPluginPoolSyncSeconds
+	}
+}
+
+// Validate IaCPluginPoolConfig.
+func (c IaCPluginPoolConfig) Validate() error {
+	if c.MaxProcesses < 0 || c.MaxLeasesPerProcess < 0 || c.MinIdleProcesses < 0 {
+		return errors.New("iacPlugin.tf.pool counts should not be negative")
+	}
+	for name, o := range c.Plugins {
+		if name == "" {
+			return errors.New("iacPlugin.tf.pool.plugins should not contain an empty plugin name")
+		}
+		if o.MaxProcesses < 0 || o.MaxLeasesPerProcess < 0 || o.MinIdleProcesses < 0 {
+			return fmt.Errorf("iacPlugin.tf.pool.plugins.%s counts should not be negative", name)
+		}
+	}
+	return nil
 }
 
 // Validate IaCPluginConfig.
@@ -1467,6 +1518,9 @@ func (c IaCPluginTFConfig) Validate() error {
 	}
 	if c.VersionCheckThreshold <= 0 {
 		return errors.New("iacPlugin.tf.versionCheckThreshold should be greater than 0")
+	}
+	if err := c.Pool.Validate(); err != nil {
+		return err
 	}
 
 	return nil

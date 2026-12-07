@@ -59,9 +59,10 @@ func Run(opt *options.Option) error {
 
 	hs.svc.SetPluginReady()
 	hs.svc.StartPluginTasks()
+	hs.svc.StartPluginPools()
 
 	shutdown.RegisterFirstShutdown(hs.finalizer)
-	shutdown.WaitShutdown(20)
+	shutdown.WaitShutdown(20, hs.svc.ClosePluginPools)
 	return nil
 }
 
