@@ -42,10 +42,12 @@ func InitService(c *capability.Capability) {
 	h.Add("UpgradeHTTPIaCPlugin", http.MethodPost, "/iac_plugins/http/upgrade", s.UpgradeHTTPIaCPlugin)
 	h.Add("UpdateHTTPIaCPlugin", http.MethodPost, "/iac_plugins/http/update", s.UpdateHTTPIaCPlugin)
 	initPluginInstanceService(c, h)
-
-	s.initNorthboundRoutes(h)
-
 	h.Load(c.WebService)
+
+	// 北向路由请求体可能含敏感配置，单独使用禁用请求体日志的 Handler 注册。
+	nb := rest.NewHandler()
+	s.initNorthboundRoutes(nb)
+	nb.Load(c.WebService)
 }
 
 type svc struct {

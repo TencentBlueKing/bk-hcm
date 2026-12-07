@@ -29,6 +29,7 @@ import (
 )
 
 func (s *svc) initNorthboundRoutes(h *rest.Handler) {
+	h.WithoutBodyLog()
 	h.Add("NorthboundHealthIaCPlugin", http.MethodGet, "/iac_plugins/health", s.Health)
 	h.Add("NorthboundGetSchemaIaCPlugin", http.MethodGet, "/iac_plugins/schema", s.GetSchema)
 	h.Add("NorthboundExecuteIaCPlugin", http.MethodPost, "/iac_plugins/execute", s.Execute)

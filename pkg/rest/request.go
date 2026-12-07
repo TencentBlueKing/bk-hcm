@@ -96,7 +96,17 @@ type Request struct {
 	// contentType http content type
 	contentType ContentType
 
+	// skipLogBody masks request body in client-side logs when true.
+	skipLogBody bool
+
 	err error
+}
+
+func (r *Request) logBody() string {
+	if r.skipLogBody {
+		return constant.MaskedBodyPlaceholder
+	}
+	return string(r.body)
 }
 
 // WithMetricDimension add this request a addition dimension value, which helps us to separate
@@ -275,7 +285,7 @@ func (r *Request) checkToleranceLatency(start *time.Time, url string, rid string
 	// request time larger than the maxToleranceLatencyTime time, then log the request
 	logs.Infof("http request exceeded max latency time. cost: %d ms, code: %s, user: %s, %s, "+
 		"url: %s, body: %s, rid: %s", time.Since(*start)/time.Millisecond, r.headers.Get(constant.AppCodeKey),
-		r.headers.Get(constant.UserKey), r.verb, url, r.body, rid)
+		r.headers.Get(constant.UserKey), r.verb, url, r.logBody(), rid)
 }
 
 // isToleranceLatencyExclusionURL judge url if need to checkToleranceLatency.
@@ -404,7 +414,7 @@ func (r *Request) doWithHost(client client.HTTPClient, host string, retries int,
 		// "Connection reset by peer" is a special err which in most scenario is a transient error.
 		// Which means that we can retry it. And so does the GET operation.
 		// While the other "write" operation can not simply retry it again, because they are not idempotent.
-		logs.Errorf("http request %s %s with body %s, but %v, rid: %s", string(r.verb), url, r.body, err, rid)
+		logs.Errorf("http request %s %s with body %s, but %v, rid: %s", string(r.verb), url, r.logBody(), err, rid)
 		r.checkToleranceLatency(&start, url, rid)
 		if !isConnectionReset(err) || r.verb != GET {
 			return &Result{Err: err, Rid: rid}, true
@@ -438,7 +448,7 @@ func (r *Request) doWithHost(client client.HTTPClient, host string, retries int,
 				time.Sleep(20 * time.Millisecond)
 				return nil, false
 			}
-			logs.Errorf("http request %s %s with body %s, err: %v, rid: %s", string(r.verb), url, r.body,
+			logs.Errorf("http request %s %s with body %s, err: %v, rid: %s", string(r.verb), url, r.logBody(),
 				err, rid)
 			return &Result{Err: err, Rid: rid}, true
 		}
@@ -447,7 +457,7 @@ func (r *Request) doWithHost(client client.HTTPClient, host string, retries int,
 
 	if logs.V(4) {
 		logs.Infof("http request cost: %dms, %s %s with body %s, response status: %s, response body: %s, rid: "+
-			"%s", time.Since(start)/time.Millisecond, string(r.verb), url, r.body, resp.Status, body, rid)
+			"%s", time.Since(start)/time.Millisecond, string(r.verb), url, r.logBody(), resp.Status, body, rid)
 	}
 
 	return &Result{
