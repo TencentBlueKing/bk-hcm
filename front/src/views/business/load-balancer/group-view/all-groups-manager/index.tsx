@@ -101,8 +101,10 @@ export default defineComponent({
 
       // 获取负载均衡的跨域信息
       let isCorsV2 = false;
+      let lbDetail = null;
       if (lb_id) {
         const res = await businessStore.getLbDetail(lb_id);
+        lbDetail = res.data;
         isCorsV2 = res.data.extension?.snat_pro;
       }
       const vpcIds = [...new Set(selections.value.map((item) => item.vpc_id))];
@@ -110,7 +112,7 @@ export default defineComponent({
       // 显示添加rs弹框
       bus.$emit('showAddRsDialog', { accountId, vpcIds, rsList: [], isCorsV2 });
       // 将选中的目标组数据传递给BatchAddRsSideslider组件
-      bus.$emit('setTargetGroups', selections.value);
+      bus.$emit('setTargetGroups', selections.value, lbDetail);
     };
 
     return () => (

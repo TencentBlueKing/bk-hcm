@@ -15,6 +15,7 @@ import './index.scss';
 import { TargetGroupOperationScene } from '@/constants';
 import useTimeoutPoll from '@/hooks/use-timeout-poll';
 import { ValidateValuesFunc } from 'bkui-vue/lib/search-select/utils';
+import { getRsRowKey, getSameHostPortFields, hasDuplicateHostPort } from './rs-utils';
 
 const { FormItem } = Form;
 
@@ -35,6 +36,13 @@ export default defineComponent({
     getTargetGroupDetail: {
       type: Function as PropType<(...args: any) => any>,
     },
+    validatePortFields: {
+      type: Function as PropType<(fields?: string[], scrollOnError?: boolean) => void>,
+    },
+    maxHeight: {
+      type: [Number, String] as PropType<number | string>,
+      default: 420,
+    },
   },
   emits: ['update:rsList', 'update:deletedRsList'],
   setup(props, { emit }) {
@@ -42,6 +50,8 @@ export default defineComponent({
     const loadBalancerStore = useLoadBalancerStore();
     const regionsStore = useRegionsStore();
     const vpc_id = ref('');
+    const tableRef = ref<any>(null);
+    const scrolledNewRowKeys = new Set<string>();
 
     // rs配置表单项
     const { columns, settings } = useColumns('rsConfig');
@@ -62,26 +72,46 @@ export default defineComponent({
       () => loadBalancerStore.currentScene === TargetGroupOperationScene.BATCH_UPDATE_WEIGHT,
     );
 
+    // 锁定场景下仅对当前可修改的行提示端口重复，避免在不可编辑的已有行上报错
+    const shouldValidateDuplicatePort = (rowData: any) => {
+      if (isAddRs.value) {
+        return Boolean(rowData?.isNew);
+      }
+      if (isPortSingleUpdate.value) {
+        return loadBalancerStore.targetGroupOperateLockState.singleUpdateRsId === getRsRowKey(rowData);
+      }
+      return true;
+    };
+
     // 修改单条row的port/weight
-    const handleUpdate = (v: number, key: TargetGroupOperationScene, id: string) => {
+    const handleUpdate = (v: number | string, key: TargetGroupOperationScene, rowData: any) => {
       const keyPath = TargetGroupOperationScene.SINGLE_UPDATE_PORT === key ? 'port' : 'weight';
+      const rowKey = getRsRowKey(rowData);
 
       // 更新操作场景
       if (loadBalancerStore.updateCount === 1 && !loadBalancerStore.currentScene) {
         loadBalancerStore.setUpdateCount(2);
         loadBalancerStore.setCurrentScene(key);
         // 修改单个rs，记录rs的id，此时仍然支持批量修改操作（一旦执行批量修改操作，则场景切换为批量操作场景）
-        loadBalancerStore.setTargetGroupOperateLockState({ singleUpdateRsId: id });
+        loadBalancerStore.setTargetGroupOperateLockState({ singleUpdateRsId: rowKey });
       }
 
+      const nextValue = v === '' || v === null || v === undefined ? '' : Number(v);
       const newRsList = props.rsList.map((item) => {
-        if (item.id === id) {
-          item[keyPath] = Number(v);
+        if (getRsRowKey(item) === rowKey) {
+          return { ...item, [keyPath]: nextValue };
         }
         return item;
       });
 
       emit('update:rsList', newRsList);
+
+      if (keyPath === 'port') {
+        const sameHostFields = getSameHostPortFields(newRsList, rowData);
+        if (sameHostFields.length) {
+          props.validatePortFields?.(sameHostFields);
+        }
+      }
     };
 
     // 修改所有row的port/weight
@@ -106,29 +136,38 @@ export default defineComponent({
         // 新增rs只支持批量修改新增的rs
         const shouldUpdate = loadBalancerStore.currentScene === TargetGroupOperationScene.ADD_RS ? item.isNew : true;
         if (shouldUpdate) {
-          item[keyPath] = Number(v);
+          return { ...item, [keyPath]: Number(v) };
         }
         return item;
       });
 
       emit('update:rsList', newRsList);
+
+      if (keyPath === 'port') {
+        const allPortFields = newRsList.map((_, idx) => `rs_list.${idx}.port`);
+        if (allPortFields.length) {
+          props.validatePortFields?.(allPortFields);
+        }
+      }
     };
 
     // delete-handler
     const handleDeleteRs = (data: any) => {
-      const { id, isNew } = data;
+      const { isNew } = data;
+      const targetRowKey = getRsRowKey(data);
       // 如果待移除的rs不是新增的, 而是目标组已经绑定的, 则记录操作场景, 并记录待删除的rs
       if (!isNew) {
         loadBalancerStore.setCurrentScene(TargetGroupOperationScene.BATCH_DELETE_RS);
         loadBalancerStore.setUpdateCount(2);
         emit('update:deletedRsList', [...props.deletedRsList, data]);
       }
-      emit(
-        'update:rsList',
-        // 本期暂时以id来区分rs, 后续可能会变更为ip+port
-        // 如果变更为ip+port, 则后端在cvm/list以及target_groups/detail接口中提供rs的「ip类型」字段或「统一的ip地址」字段, 前端处理起来会方便一点
-        props.rsList.filter((item) => item.id !== id),
-      );
+      const nextRsList = props.rsList.filter((item) => getRsRowKey(item) !== targetRowKey);
+      emit('update:rsList', nextRsList);
+
+      const remainingSameHostFields = getSameHostPortFields(nextRsList, data);
+      if (remainingSameHostFields.length) {
+        props.validatePortFields?.(remainingSameHostFields);
+      }
     };
     const handleValidate: ValidateValuesFunc = async (item, values) => {
       if (!item) return '请选择条件';
@@ -188,18 +227,50 @@ export default defineComponent({
             : cell;
 
           if (props.onlyShow) return port;
+          const rowKey = getRsRowKey(data);
+          const realIndex = props.rsList.findIndex((item) => getRsRowKey(item) === rowKey);
+          const propertyIndex = realIndex === -1 ? index : realIndex;
           return (
             <FormItem
-              property={`rs_list.${index}.port`}
+              key={rowKey}
+              property={`rs_list.${propertyIndex}.port`}
               errorDisplayType='tooltips'
               required
+              onVnodeMounted={(vnode: any) => {
+                if (data?.isNew && !scrolledNewRowKeys.has(rowKey)) {
+                  scrolledNewRowKeys.add(rowKey);
+                  const rowEl = (vnode?.el as HTMLElement | undefined)?.closest<HTMLElement>('tr');
+                  rowEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+                }
+                if (shouldValidateDuplicatePort(data) && hasDuplicateHostPort(props.rsList, data)) {
+                  props.validatePortFields?.(getSameHostPortFields(props.rsList, data), true);
+                }
+              }}
+              onVnodeUpdated={(vnode: any, prevVnode: any) => {
+                if (vnode.props?.property !== prevVnode.props?.property && vnode.component?.proxy?.isError) {
+                  props.validatePortFields?.([`rs_list.${propertyIndex}.port`]);
+                }
+              }}
               rules={[
-                { validator: (v: number) => v >= 1 && v <= 65535, message: '端口范围为1-65535', trigger: 'change' },
+                {
+                  validator: (v: number | string) => {
+                    const num = Number(v);
+                    return v !== '' && Number.isInteger(num) && num >= 1 && num <= 65535;
+                  },
+                  message: '端口范围为1-65535',
+                  trigger: 'change',
+                },
+                {
+                  validator: (v: number | string) =>
+                    !shouldValidateDuplicatePort(data) || !hasDuplicateHostPort(props.rsList, data, v),
+                  message: '同一主机端口不可重复',
+                  trigger: 'change',
+                },
               ]}>
               <Input
                 type='number'
                 modelValue={cell}
-                onChange={(v: number) => handleUpdate(v, TargetGroupOperationScene.SINGLE_UPDATE_PORT, data.id)}
+                onChange={(v: number | string) => handleUpdate(v, TargetGroupOperationScene.SINGLE_UPDATE_PORT, data)}
                 // 可操作场景：新增目标组、编辑初始态、修改单个端口（一次只能修改一个RS）、新增RS(仅新增项)
                 disabled={
                   !(
@@ -207,7 +278,7 @@ export default defineComponent({
                     isAdd.value ||
                     isInitialState.value ||
                     (isPortSingleUpdate.value &&
-                      loadBalancerStore.targetGroupOperateLockState.singleUpdateRsId === data.id) ||
+                      loadBalancerStore.targetGroupOperateLockState.singleUpdateRsId === rowKey) ||
                     (isAddRs.value && data.isNew)
                   )
                 }
@@ -249,15 +320,27 @@ export default defineComponent({
         fixed: 'right',
         render: ({ cell, data, index }: { cell: number; data: any; index: number }) => {
           if (props.onlyShow) return cell;
+          const rowKey = getRsRowKey(data);
+          const realIndex = props.rsList.findIndex((item) => getRsRowKey(item) === rowKey);
+          const propertyIndex = realIndex === -1 ? index : realIndex;
           return (
             <FormItem
-              property={`rs_list.${index}.weight`}
+              property={`rs_list.${propertyIndex}.weight`}
               errorDisplayType='tooltips'
               required
-              rules={[{ validator: (v: number) => v >= 0 && v <= 100, message: '权重范围为0-100', trigger: 'change' }]}>
+              rules={[
+                {
+                  validator: (v: number | string) => {
+                    const num = Number(v);
+                    return v !== '' && Number.isInteger(num) && num >= 0 && num <= 100;
+                  },
+                  message: '权重范围为0-100',
+                  trigger: 'change',
+                },
+              ]}>
               <Input
                 modelValue={cell}
-                onChange={(v) => handleUpdate(v, TargetGroupOperationScene.SINGLE_UPDATE_WEIGHT, data.id)}
+                onChange={(v: number | string) => handleUpdate(v, TargetGroupOperationScene.SINGLE_UPDATE_WEIGHT, data)}
                 // 可用：新增目标组、编辑初始态、修改单个权重（一次只能修改一个RS）、新增RS(仅新增项)
                 disabled={
                   !(
@@ -265,7 +348,7 @@ export default defineComponent({
                     isAdd.value ||
                     isInitialState.value ||
                     (isWeightSingleUpdate.value &&
-                      loadBalancerStore.targetGroupOperateLockState.singleUpdateRsId === data.id) ||
+                      loadBalancerStore.targetGroupOperateLockState.singleUpdateRsId === rowKey) ||
                     (isAddRs.value && data.isNew)
                   )
                 }
@@ -319,12 +402,15 @@ export default defineComponent({
     );
 
     onMounted(() => {
-      refresh.resume();
+      if (props.onlyShow && props.getTargetGroupDetail) {
+        refresh.resume();
+      }
     });
 
     const refresh = useTimeoutPoll(
       () => {
-        props.getTargetGroupDetail(props.id);
+        if (!props.id) return;
+        props.getTargetGroupDetail?.(props.id);
       },
       30000,
       { max: 60 },
@@ -354,6 +440,12 @@ export default defineComponent({
       return tmpArr;
     });
     const searchValue = ref();
+
+    const resetTableScrollTop = () => {
+      const rootEl = tableRef.value?.getRoot?.() as HTMLElement | null;
+      rootEl?.querySelector<HTMLElement>('.bk-table-body')?.scrollTo(0, 0);
+    };
+    watch([searchValue, () => props.id], resetTableScrollTop, { deep: true });
 
     // 监听 searchValue 的变化，根据过滤条件过滤得到 实际用于渲染的数据
     const renderTableData = computed(() => {
@@ -415,13 +507,18 @@ export default defineComponent({
           )}
         </div>
         <Table
+          ref={tableRef}
           v-bkloading={{ loading: props.loading }}
           data={renderTableData.value}
+          // bkui-vue Table.getRowId 会用 rowKey 返回值作为属性名去取 row[key]，传属性值会退化为随机 UUID 导致行反复卸载重建
+          rowKey={(item: any) => (item?._rowKey ? '_rowKey' : 'id')}
+          // 使用原生滚动，避免 bk-scrollbar(overflow:hidden) 导致 ResizeObserver 强行 scrollTo(0,0) 回顶及阻断 scrollIntoView
+          scrollbar={false}
           columns={rsTableColumns}
           settings={settings.value}
           showOverflowTooltip
           minHeight={200}
-          maxHeight={420}>
+          maxHeight={props.maxHeight}>
           {{
             empty: () => {
               if (props.loading) return null;

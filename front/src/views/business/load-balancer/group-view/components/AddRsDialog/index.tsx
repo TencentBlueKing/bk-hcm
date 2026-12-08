@@ -11,6 +11,7 @@ import useAddRsTable from './useAddRsTable';
 import bus from '@/common/bus';
 import './index.scss';
 import { TargetGroupOperationScene } from '@/constants';
+import { createRsRowKey } from '../RsConfigTable/rs-utils';
 
 export default defineComponent({
   name: 'AddRsDialog',
@@ -23,20 +24,18 @@ export default defineComponent({
     let account_id = '';
     let vpc_ids = [] as string[];
     let tgPort = 0;
-    let tableRsList = [] as any[];
     let isCorsVersion2 = false;
 
     const handleShow = ({
       accountId,
       vpcIds,
       port,
-      rsList,
       isCorsV2,
     }: {
       accountId: string;
       vpcIds: string[];
       port: number;
-      rsList: any[];
+      rsList?: any[];
       isCorsV2: boolean;
     }) => {
       isShow.value = true;
@@ -44,7 +43,6 @@ export default defineComponent({
       account_id = accountId;
       vpc_ids = vpcIds;
       tgPort = port;
-      tableRsList = rsList;
       isCorsVersion2 = isCorsV2;
 
       // 根据account_id, vpc_ids查询cvm列表
@@ -56,6 +54,7 @@ export default defineComponent({
       // 初始化选中的rs列表
       const selectedRsList = rsSelections.value.map((item) => ({
         ...item,
+        _rowKey: createRsRowKey(item.id),
         port: tgPort || '',
         weight: 10,
         isNew: true,
@@ -96,15 +95,11 @@ export default defineComponent({
       getRSTableList,
       handlePageLimitChange,
       handlePageValueChange,
-    } = useAddRsTable(
-      rsSelections,
-      () => tableRsList,
-      () => ({
-        vpc_ids,
-        account_id,
-        isCorsVersion2,
-      }),
-    );
+    } = useAddRsTable(rsSelections, () => ({
+      vpc_ids,
+      account_id,
+      isCorsVersion2,
+    }));
 
     onMounted(() => {
       bus.$on('showAddRsDialog', handleShow);
@@ -128,10 +123,8 @@ export default defineComponent({
               remotePagination
               onSelect={handleSelect}
               onSelectAll={handleSelectAll}
-              isRowSelectEnable={({ row }: any) => !tableRsList.some((rs) => rs.id === row.id || rs.inst_id === row.id)}
               onPageLimitChange={handlePageLimitChange}
-              onPageValueChange={handlePageValueChange}
-            >
+              onPageValueChange={handlePageValueChange}>
               {{
                 prepend: () =>
                   rsTableList.value.length && selectedCount.value ? (

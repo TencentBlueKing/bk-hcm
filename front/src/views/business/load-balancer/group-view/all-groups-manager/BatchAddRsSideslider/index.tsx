@@ -1,8 +1,9 @@
-import { defineComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { defineComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 // import components
 import { Form, Message, Tag } from 'bkui-vue';
 import CommonSideslider from '@/components/common-sideslider';
 import RsConfigTable from '../../components/RsConfigTable';
+import { scrollToFirstFormError } from '../../components/RsConfigTable/rs-utils';
 // import stores
 import { useBusinessStore } from '@/store';
 // import utils
@@ -17,18 +18,29 @@ export default defineComponent({
 
     const isShow = ref(false);
     const isSubmitDisabled = ref(false);
+    const formRef = ref();
     const account_id = ref(''); // 当前选中目标组同属的账号id
     const vpc_id = ref(''); // 当前选中目标组同属的vpc_id
     const selectedTargetGroups = ref([]); // 当前选中目标组的信息
+    const lbDetail = ref<any>(null); // 当前选中目标组关联的负载均衡信息
 
     const getDefaultFormData = () => ({
-      targets: [] as any[],
       rs_list: [] as any[],
     });
     const clearFormData = () => {
       Object.assign(formData, getDefaultFormData());
     };
     const formData = reactive(getDefaultFormData());
+
+    const validatePortFields = (fields?: string[], scrollOnError?: boolean) => {
+      nextTick(() => {
+        formRef.value?.validate(fields).catch(() => {
+          if (scrollOnError) {
+            nextTick(() => scrollToFirstFormError(formRef.value));
+          }
+        });
+      });
+    };
 
     const handleShow = ({
       accountId,
@@ -44,31 +56,22 @@ export default defineComponent({
       account_id.value = accountId;
       // 更新vpc_id
       vpc_id.value = vpcId;
-      // 更新 targets
-      formData.targets = [
-        ...formData.targets,
-        ...selectedRsList.reduce((prev, curr) => {
-          // 已添加过的rs ip, 不允许重复添加
-          if (!formData.targets.find((item) => item.inst_id === curr.id || item.id === curr.id)) {
-            prev.push(curr);
-          }
-          return prev;
-        }, []),
-      ];
-      // 同步rs_list, 用于form校验
-      Object.assign(formData.rs_list, formData.targets);
+      // 允许同一主机作为不同端口多次添加，不做主机级去重
+      formData.rs_list = [...formData.rs_list, ...selectedRsList];
     };
 
     // 处理参数
     const resolveFormData = () => {
+      const isCorsV2 = Boolean(lbDetail.value?.extension?.snat_pro);
       return {
         account_id: account_id.value,
         target_groups: selectedTargetGroups.value.map((item) => ({
           target_group_id: item.id,
-          targets: formData.targets.map(({ cloud_id, port, weight }) => ({
-            inst_type: 'CVM',
-            cloud_inst_id: cloud_id,
-            port,
+          targets: formData.rs_list.map(({ cloud_id, port, weight, private_ipv4_addresses }) => ({
+            inst_type: isCorsV2 ? 'ENI' : 'CVM',
+            ip: private_ipv4_addresses?.[0],
+            cloud_inst_id: isCorsV2 ? undefined : cloud_id,
+            port: Number(port),
             weight,
           })),
         })),
@@ -76,6 +79,12 @@ export default defineComponent({
     };
     // submit-handler
     const handleSubmit = async () => {
+      try {
+        await formRef.value?.validate();
+      } catch {
+        nextTick(() => scrollToFirstFormError(formRef.value));
+        return;
+      }
       try {
         isSubmitDisabled.value = true;
         await businessStore.batchAddTargets(resolveFormData());
@@ -92,7 +101,10 @@ export default defineComponent({
 
     onMounted(() => {
       bus.$on('showBatchAddRsSideslider', handleShow);
-      bus.$on('setTargetGroups', (list: any[]) => (selectedTargetGroups.value = list));
+      bus.$on('setTargetGroups', (list: any[], lbInfo?: any) => {
+        selectedTargetGroups.value = list;
+        lbDetail.value = lbInfo || null;
+      });
     });
 
     onUnmounted(() => {
@@ -104,6 +116,7 @@ export default defineComponent({
       <CommonSideslider
         title='批量添加 RS'
         width={960}
+        renderType='if'
         v-model:isShow={isShow.value}
         onHandleSubmit={handleSubmit}
         isSubmitLoading={isSubmitDisabled.value}>
@@ -116,12 +129,15 @@ export default defineComponent({
               ))}
             </div>
           </div>
-          <Form formType='vertical' model={formData}>
+          <Form ref={formRef} formType='vertical' model={formData}>
             <RsConfigTable
-              v-model:rsList={formData.targets}
+              v-model:rsList={formData.rs_list}
               accountId={account_id.value}
               vpcId={vpc_id.value}
+              lbDetail={lbDetail.value}
               noDisabled={true}
+              maxHeight='calc(100vh - 280px)'
+              validatePortFields={validatePortFields}
             />
           </Form>
         </div>
