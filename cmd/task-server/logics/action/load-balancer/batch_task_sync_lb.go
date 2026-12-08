@@ -85,16 +85,16 @@ func (act BatchTaskSyncLbDeleteAction) Run(kt run.ExecuteKit, params any) (resul
 		return nil, errf.New(errf.InvalidParameter, "params type is not BatchTaskSyncLbDeleteOption")
 	}
 
-	reason, err := prepareSyncLbTaskDetails(kt.Kit(), opt.ManagementDetailIDs)
+	checkRes, err := prepareSyncLbTaskDetails(kt.Kit(), opt.ManagementDetailIDs)
 	if err != nil {
 		return nil, err
 	}
-	if len(reason) > 0 {
-		return reason, nil
+	if checkRes.Skip {
+		return checkRes.SkipReason, nil
 	}
 
 	defer func() {
-		finishSyncLbTaskDetails(kt.Kit(), opt.ManagementDetailIDs, taskErr)
+		finishSyncLbTaskDetails(kt.Kit(), checkRes.RunnableIDs, taskErr)
 	}()
 
 	if taskErr = act.deleteLoadBalancer(kt.AsyncKit(), opt); taskErr != nil {
@@ -184,16 +184,16 @@ func (act BatchTaskSyncLbUpsertAction) Run(kt run.ExecuteKit, params any) (resul
 		return nil, errf.New(errf.InvalidParameter, "params type is not BatchTaskSyncLbUpsertOption")
 	}
 
-	reason, err := prepareSyncLbTaskDetails(kt.Kit(), opt.ManagementDetailIDs)
+	checkRes, err := prepareSyncLbTaskDetails(kt.Kit(), opt.ManagementDetailIDs)
 	if err != nil {
 		return nil, err
 	}
-	if len(reason) > 0 {
-		return reason, nil
+	if checkRes.Skip {
+		return checkRes.SkipReason, nil
 	}
 
 	defer func() {
-		finishSyncLbTaskDetails(kt.Kit(), opt.ManagementDetailIDs, taskErr)
+		finishSyncLbTaskDetails(kt.Kit(), checkRes.RunnableIDs, taskErr)
 	}()
 
 	if taskErr = act.syncLoadBalancer(kt.AsyncKit(), opt); taskErr != nil {
@@ -241,32 +241,16 @@ func validateSyncLbVendor(vendor enumor.Vendor) error {
 	}
 }
 
-// prepareSyncLbTaskDetails 校验本批任务详情状态并置为执行中。
-// 返回非空 reason 表示本批已被取消，调用方跳过本批且不视为失败。
-func prepareSyncLbTaskDetails(kt *kit.Kit, detailIDs []string) (string, error) {
-	detailList, err := actionflow.ListTaskDetail(kt, detailIDs)
+// prepareSyncLbTaskDetails 校验本批任务详情状态并将处于 init 的明细置为执行中。
+// 返回结果的 Skip=true 表示本批已取消或全部已成功，调用方跳过本批并返回 SkipReason 且不视为失败。
+func prepareSyncLbTaskDetails(kt *kit.Kit, detailIDs []string) (*actionflow.TaskDetailCheckResult, error) {
+	checkRes, err := actionflow.StartTaskDetails(kt, detailIDs)
 	if err != nil {
-		logs.Errorf("list task detail failed, err: %v, detailIDs: %v, rid: %s", err, detailIDs, kt.Rid)
-		return "", err
+		logs.Errorf("start sync lb task details failed, err: %v, detailIDs: %v, rid: %s", err, detailIDs, kt.Rid)
+		return nil, err
 	}
 
-	for _, detail := range detailList {
-		if detail.State == enumor.TaskDetailCancel {
-			return fmt.Sprintf("task detail task: %s is canceled", detail.ID), nil
-		}
-		if detail.State != enumor.TaskDetailInit {
-			return "", errf.Newf(errf.InvalidParameter, "task management detail(%s) status(%s) is not init",
-				detail.ID, detail.State)
-		}
-	}
-
-	if err = actionflow.BatchUpdateTaskDetailState(kt, detailIDs, enumor.TaskDetailRunning); err != nil {
-		logs.Errorf("update task detail state to running failed, err: %v, detailIDs: %v, rid: %s",
-			err, detailIDs, kt.Rid)
-		return "", err
-	}
-
-	return "", nil
+	return checkRes, nil
 }
 
 // finishSyncLbTaskDetails 按本批执行结果写回任务详情状态，写回失败只记录日志，不影响动作结果

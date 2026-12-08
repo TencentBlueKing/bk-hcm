@@ -29,6 +29,7 @@ import (
 	datatask "hcm/pkg/api/data-service/task"
 	"hcm/pkg/criteria/constant"
 	"hcm/pkg/criteria/enumor"
+	"hcm/pkg/criteria/errf"
 	"hcm/pkg/dal/dao/tools"
 	"hcm/pkg/kit"
 	"hcm/pkg/logs"
@@ -69,8 +70,89 @@ func ListTaskDetail(kt *kit.Kit, ids []string) ([]coretask.Detail, error) {
 	return result, nil
 }
 
+// TaskDetailCheckResult 任务详情可执行性校验结果
+type TaskDetailCheckResult struct {
+	InitIDs     []string
+	RunnableIDs []string
+	Skip        bool
+	SkipReason  string
+}
+
+// CheckTaskDetailRunnable 校验任务详情是否可执行：遇到 cancel 整批跳过；存在 init 或 running 时放行并返回
+// 需置为 running 的 InitIDs 及全部未终态明细 RunnableIDs（跳过同批内已落盘的 success/failed 明细）；
+// 当所有明细均已终态时，若存在 failed 返回 InvalidParameter，全为 success 返回 Skip=true；遇到未知状态返回 InvalidParameter。
+func CheckTaskDetailRunnable(kt *kit.Kit, ids []string) (*TaskDetailCheckResult, error) {
+	detailList, err := ListTaskDetail(kt, ids)
+	if err != nil {
+		return nil, err
+	}
+
+	initIDs := make([]string, 0, len(detailList))
+	runnableIDs := make([]string, 0, len(detailList))
+	firstFailedID := ""
+
+	for _, detail := range detailList {
+		switch detail.State {
+		case enumor.TaskDetailCancel:
+			// 取消粒度为整个 task_management，任一明细为 cancel 说明所属任务已取消，整批跳过避免覆盖取消态或误变更云资源
+			reason := fmt.Sprintf("task detail %s canceled", detail.ID)
+			logs.Infof("%s, skip, ids: %v, rid: %s", reason, ids, kt.Rid)
+			return &TaskDetailCheckResult{Skip: true, SkipReason: reason}, nil
+		case enumor.TaskDetailInit:
+			initIDs = append(initIDs, detail.ID)
+			runnableIDs = append(runnableIDs, detail.ID)
+		case enumor.TaskDetailRunning:
+			runnableIDs = append(runnableIDs, detail.ID)
+		case enumor.TaskDetailSuccess:
+			continue
+		case enumor.TaskDetailFailed:
+			if firstFailedID == "" {
+				firstFailedID = detail.ID
+			}
+		default:
+			return nil, errf.Newf(errf.InvalidParameter,
+				"task management detail(%s) status(%s) is not init or running", detail.ID, detail.State)
+		}
+	}
+
+	if len(runnableIDs) > 0 {
+		return &TaskDetailCheckResult{InitIDs: initIDs, RunnableIDs: runnableIDs}, nil
+	}
+	if firstFailedID != "" {
+		return nil, errf.Newf(errf.InvalidParameter,
+			"task management detail(%s) status(%s) is not init or running", firstFailedID, enumor.TaskDetailFailed)
+	}
+
+	reason := "all task details already succeeded"
+	logs.Infof("%s, skip, ids: %v, rid: %s", reason, ids, kt.Rid)
+	return &TaskDetailCheckResult{Skip: true, SkipReason: reason}, nil
+}
+
+// StartTaskDetails 校验任务详情可执行性并将处于 init 的明细置为 running。
+// 返回结果的 Skip=true 表示该批已取消或全部已成功，调用方应直接跳过并返回 SkipReason；
+// 否则调用方继续执行，且终态写回仅针对 RunnableIDs，避免覆写已终态明细。
+func StartTaskDetails(kt *kit.Kit, ids []string) (*TaskDetailCheckResult, error) {
+	checkRes, err := CheckTaskDetailRunnable(kt, ids)
+	if err != nil {
+		return nil, err
+	}
+	if checkRes.Skip {
+		return checkRes, nil
+	}
+
+	if err = BatchUpdateTaskDetailState(kt, checkRes.InitIDs, enumor.TaskDetailRunning); err != nil {
+		return nil, err
+	}
+
+	return checkRes, nil
+}
+
 // BatchUpdateTaskDetailState batch update task detail state
 func BatchUpdateTaskDetailState(kt *kit.Kit, ids []string, state enumor.TaskDetailState) error {
+	if len(ids) == 0 {
+		return nil
+	}
+
 	detailUpdates := make([]datatask.UpdateTaskDetailField, min(len(ids), constant.BatchOperationMaxLimit))
 	for _, idBatch := range slice.Split(ids, constant.BatchOperationMaxLimit) {
 		for i := range idBatch {

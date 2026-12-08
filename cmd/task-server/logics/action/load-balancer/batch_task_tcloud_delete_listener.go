@@ -90,20 +90,12 @@ func (act BatchTaskDeleteListenerAction) Run(kt run.ExecuteKit, params any) (res
 	}
 
 	// 批量查询并检查任务详情状态
-	detailList, err := actionflow.ListTaskDetail(kt.Kit(), opt.ManagementDetailIDs)
+	checkRes, err := actionflow.CheckTaskDetailRunnable(kt.Kit(), opt.ManagementDetailIDs)
 	if err != nil {
-		return fmt.Sprintf("task detail query failed, mdIDs: %v", opt.ManagementDetailIDs), err
+		return nil, err
 	}
-
-	for _, detail := range detailList {
-		if detail.State == enumor.TaskDetailCancel {
-			// 任务被取消，跳过该批次
-			return fmt.Sprintf("task detail task: %s is canceled", detail.ID), nil
-		}
-		if detail.State != enumor.TaskDetailInit {
-			return nil, errf.Newf(errf.InvalidParameter, "task management detail(%s) status(%s) is not init",
-				detail.ID, detail.State)
-		}
+	if checkRes.Skip {
+		return checkRes.SkipReason, nil
 	}
 
 	// 查询监听器列表
@@ -113,10 +105,16 @@ func (act BatchTaskDeleteListenerAction) Run(kt run.ExecuteKit, params any) (res
 			err, opt.BatchDeleteReq.IDs, kt.Kit().Rid)
 		return nil, err
 	}
-	// 监听器不存在，直接返回
+	// 监听器不存在，写回成功终态后返回
 	if len(lblList) == 0 {
 		logs.Infof("delete listener list query empty, lbID: %s, lblIDs: %v, detailIDs: %v, rid: %s",
-			opt.LoadBalancerID, opt.BatchDeleteReq.IDs, opt.ManagementDetailIDs, kt.Kit().Rid)
+			opt.LoadBalancerID, opt.BatchDeleteReq.IDs, checkRes.RunnableIDs, kt.Kit().Rid)
+		if err = actionflow.BatchUpdateTaskDetailResultState(kt.Kit(), checkRes.RunnableIDs,
+			enumor.TaskDetailSuccess, nil, nil); err != nil {
+			logs.Errorf("failed to set detail to success when delete listener list empty, err: %v, detailIDs: %v, "+
+				"rid: %s", err, checkRes.RunnableIDs, kt.Kit().Rid)
+			return nil, err
+		}
 		return nil, nil
 	}
 
@@ -126,7 +124,7 @@ func (act BatchTaskDeleteListenerAction) Run(kt run.ExecuteKit, params any) (res
 	})
 
 	// 更新任务状态为 running
-	if err = actionflow.BatchUpdateTaskDetailState(kt.Kit(), opt.ManagementDetailIDs,
+	if err = actionflow.BatchUpdateTaskDetailState(kt.Kit(), checkRes.InitIDs,
 		enumor.TaskDetailRunning); err != nil {
 		return fmt.Sprintf("failed to update detail task to running, mdIDs: %v", opt.ManagementDetailIDs), err
 	}
@@ -138,7 +136,7 @@ func (act BatchTaskDeleteListenerAction) Run(kt run.ExecuteKit, params any) (res
 			// 更新为失败
 			targetState = enumor.TaskDetailFailed
 		}
-		err = actionflow.BatchUpdateTaskDetailResultState(kt.Kit(), opt.ManagementDetailIDs, targetState, nil, taskErr)
+		err = actionflow.BatchUpdateTaskDetailResultState(kt.Kit(), checkRes.RunnableIDs, targetState, nil, taskErr)
 		if err != nil {
 			logs.Errorf("failed to set detail to %s after cloud operation finished, err: %v, rid: %s",
 				targetState, err, kt.Kit().Rid)

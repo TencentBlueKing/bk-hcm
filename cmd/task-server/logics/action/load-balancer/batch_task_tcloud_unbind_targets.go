@@ -90,6 +90,15 @@ func (act BatchTaskUnBindTargetAction) Run(kt run.ExecuteKit, params any) (resul
 	results := make([]*hclb.BatchCreateResult, 0, len(opt.LblList))
 	for i := range opt.LblList {
 		detailID := opt.ManagementDetailIDs[i]
+		checkRes, err := actionflow.StartTaskDetails(kt.Kit(), []string{detailID})
+		if err != nil {
+			logs.Errorf("failed to start task detail, err: %v, detailID: %s, rid: %s", err, detailID, kt.Kit().Rid)
+			return nil, err
+		}
+		if checkRes.Skip {
+			continue
+		}
+
 		// 逐条更新结果，结束后写回状态
 		ret, optErr := act.batchListenerUnbindRs(kt.Kit(), opt.LoadBalancerID, detailID, opt.LblList[i])
 		targetState := enumor.TaskDetailSuccess
@@ -97,7 +106,7 @@ func (act BatchTaskUnBindTargetAction) Run(kt run.ExecuteKit, params any) (resul
 			// 更新为失败
 			targetState = enumor.TaskDetailFailed
 		}
-		err := actionflow.BatchUpdateTaskDetailResultState(kt.Kit(), []string{detailID}, targetState, ret, optErr)
+		err = actionflow.BatchUpdateTaskDetailResultState(kt.Kit(), []string{detailID}, targetState, ret, optErr)
 		if err != nil {
 			logs.Errorf("failed to set detail to [%s] after cloud operation finished, err: %v, rid: %s",
 				targetState, err, kt.Kit().Rid)
@@ -116,27 +125,6 @@ func (act BatchTaskUnBindTargetAction) Run(kt run.ExecuteKit, params any) (resul
 // batchListenerUnbindRs 批量解绑监听器的RS
 func (act BatchTaskUnBindTargetAction) batchListenerUnbindRs(kt *kit.Kit, lbID, detailID string,
 	req *hclb.TCloudBatchUnbindRsReq) (*hclb.BatchCreateResult, error) {
-
-	detailList, err := actionflow.ListTaskDetail(kt, []string{detailID})
-	if err != nil {
-		logs.Errorf("failed to query task detail, err: %v, detailID: %s, rid: %s", err, detailID, kt.Rid)
-		return nil, err
-	}
-
-	detail := detailList[0]
-	if detail.State == enumor.TaskDetailCancel {
-		// 任务被取消，跳过该任务, 直接成功即可
-		return nil, nil
-	}
-	if detail.State != enumor.TaskDetailInit {
-		return nil, errf.Newf(errf.InvalidParameter, "task management detail(%s) status(%s) is not init",
-			detail.ID, detail.State)
-	}
-
-	// 更新任务状态为 running
-	if err = actionflow.BatchUpdateTaskDetailState(kt, []string{detailID}, enumor.TaskDetailRunning); err != nil {
-		return nil, fmt.Errorf("failed to update detail to running, detailID: %s, err: %v", detailID, err)
-	}
 
 	// 调用云API解绑rs，支持幂等
 	lblResp, err := actcli.GetHCService().TCloud.Clb.BatchRemoveListenerTarget(kt, lbID, req)

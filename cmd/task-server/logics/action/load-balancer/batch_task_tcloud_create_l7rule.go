@@ -106,22 +106,15 @@ func (act BatchTaskTCloudCreateL7RuleAction) Run(kt run.ExecuteKit, params any) 
 			opt.LoadBalancerID, lb.ID)
 	}
 	// detail 状态检查
-	detailList, err := actionflow.ListTaskDetail(asyncKit, opt.ManagementDetailIDs)
+	checkRes, err := actionflow.CheckTaskDetailRunnable(asyncKit, opt.ManagementDetailIDs)
 	if err != nil {
-		return fmt.Sprintf("task detail query failed"), err
+		return nil, err
 	}
-	for _, detail := range detailList {
-		if detail.State == enumor.TaskDetailCancel {
-			// 任务被取消，跳过该批次
-			return fmt.Sprintf("task detail %s canceled", detail.ID), nil
-		}
-		if detail.State != enumor.TaskDetailInit {
-			return nil, errf.Newf(errf.InvalidParameter, "task management detail(%s) status(%s) is not init",
-				detail.ID, detail.State)
-		}
+	if checkRes.Skip {
+		return checkRes.SkipReason, nil
 	}
-	// 规则检查
-	ruleCheckResult, err := act.checkExistsRule(asyncKit, opt)
+	// 规则检查，仅检查仍处于 init/running 的明细，跳过已终态明细避免覆写原状态与原因
+	ruleCheckResult, err := act.checkExistsRule(asyncKit, opt, checkRes.RunnableIDs)
 	if err != nil {
 		logs.Errorf("fail to check exists rule, err: %v, rid: %s", err, asyncKit.Rid)
 		return nil, err
@@ -156,27 +149,32 @@ func (act BatchTaskTCloudCreateL7RuleAction) Run(kt run.ExecuteKit, params any) 
 		continue
 	}
 	// 3. 创建不存在的规则
-	return act.createNonExists(asyncKit, ruleCheckResult.NonExists, opt)
+	return act.createNonExists(asyncKit, ruleCheckResult.NonExists, checkRes.InitIDs, opt)
 }
 
 func (act BatchTaskTCloudCreateL7RuleAction) createNonExists(kt *kit.Kit, nonExists []RuleCheckInfo,
-	opt *BatchTaskTCloudCreateL7RuleOption) (any, error) {
+	initIDs []string, opt *BatchTaskTCloudCreateL7RuleOption) (any, error) {
 
 	if len(nonExists) == 0 {
 		return "no rule should be created", nil
 	}
 
+	initIDSet := cvt.StringSliceToMap(initIDs)
 	nonExistIds := make([]string, len(nonExists))
+	toRunningIDs := make([]string, 0, len(nonExists))
 	ruleCreateReq := new(hclb.TCloudRuleBatchCreateReq)
 	for i := range nonExists {
 		nonExistIds[i] = nonExists[i].DetailID
+		if _, ok := initIDSet[nonExists[i].DetailID]; ok {
+			toRunningIDs = append(toRunningIDs, nonExists[i].DetailID)
+		}
 		ruleCreateReq.Rules = append(ruleCreateReq.Rules, opt.Rules[nonExists[i].Index])
 	}
 
 	// 更新任务状态为 running
-	if err := actionflow.BatchUpdateTaskDetailState(kt, nonExistIds, enumor.TaskDetailRunning); err != nil {
+	if err := actionflow.BatchUpdateTaskDetailState(kt, toRunningIDs, enumor.TaskDetailRunning); err != nil {
 		logs.Errorf("fail to update detail to running, err: %v, detail ids: %s, rid: %s",
-			err, nonExistIds, kt.Rid)
+			err, toRunningIDs, kt.Rid)
 		return fmt.Sprintf("fail to update detail state to running"), err
 	}
 
@@ -252,11 +250,15 @@ type RuleCheckSummary struct {
 }
 
 // 查询规则是否存在，返回不存在的规则入参。如果存在且参数一样跳过，如果存在但不符合入参则报错。
-func (act BatchTaskTCloudCreateL7RuleAction) checkExistsRule(kt *kit.Kit, opt *BatchTaskTCloudCreateL7RuleOption) (
-	checkResult *RuleCheckSummary, err error) {
+func (act BatchTaskTCloudCreateL7RuleAction) checkExistsRule(kt *kit.Kit, opt *BatchTaskTCloudCreateL7RuleOption,
+	runnableIDs []string) (checkResult *RuleCheckSummary, err error) {
 
+	runnableSet := cvt.StringSliceToMap(runnableIDs)
 	checkResult = new(RuleCheckSummary)
 	for i := range opt.Rules {
+		if _, ok := runnableSet[opt.ManagementDetailIDs[i]]; !ok {
+			continue
+		}
 		result := RuleCheckInfo{Index: i, DetailID: opt.ManagementDetailIDs[i]}
 		reqRule := opt.Rules[i]
 

@@ -93,17 +93,45 @@ func (act BatchTaskTCloudCreateListenerAction) Run(kt run.ExecuteKit, params any
 
 	asyncKit := kt.AsyncKit()
 
+	var runnableSet map[string]struct{}
+	if !opt.AbortOnFailed {
+		checkRes, err := actionflow.CheckTaskDetailRunnable(asyncKit, opt.ManagementDetailIDs)
+		if err != nil {
+			logs.Errorf("fail to check task details runnable, err: %v, detailIDs: %v, rid: %s",
+				err, opt.ManagementDetailIDs, asyncKit.Rid)
+			return nil, err
+		}
+		if checkRes.Skip {
+			return checkRes.SkipReason, nil
+		}
+		runnableSet = cvt.StringSliceToMap(checkRes.RunnableIDs)
+	}
+
 	results := make([]*core.CloudCreateResult, 0, len(opt.Listeners))
 	for i := range opt.Listeners {
 		detailID := opt.ManagementDetailIDs[i]
+		if runnableSet != nil {
+			if _, ok := runnableSet[detailID]; !ok {
+				continue
+			}
+		}
+		itemCheckRes, err := actionflow.StartTaskDetails(asyncKit, []string{detailID})
+		if err != nil {
+			logs.Errorf("fail to start task detail, err: %v, detailID: %s, rid: %s", err, detailID, asyncKit.Rid)
+			return nil, err
+		}
+		if itemCheckRes.Skip {
+			continue
+		}
+
 		// 逐条更新结果
-		ret, createErr := act.createSingleListener(asyncKit, opt.Vendor, detailID, opt.Listeners[i]) // 结束后写回状态
+		ret, createErr := act.createSingleListener(asyncKit, opt.Vendor, opt.Listeners[i]) // 结束后写回状态
 		targetState := enumor.TaskDetailSuccess
 		if createErr != nil {
 			// 更新为失败
 			targetState = enumor.TaskDetailFailed
 		}
-		err := actionflow.BatchUpdateTaskDetailResultState(asyncKit, []string{detailID}, targetState, ret, createErr)
+		err = actionflow.BatchUpdateTaskDetailResultState(asyncKit, []string{detailID}, targetState, ret, createErr)
 		if err != nil {
 			logs.Errorf("fail to set detail to %s after cloud operation finished, err: %v, rid: %s",
 				targetState, err, asyncKit.Rid)
@@ -111,7 +139,7 @@ func (act BatchTaskTCloudCreateListenerAction) Run(kt run.ExecuteKit, params any
 		}
 		if targetState == enumor.TaskDetailFailed && opt.AbortOnFailed {
 			// abort
-			return nil, err
+			return nil, createErr
 		}
 		results = append(results, ret)
 	}
@@ -119,23 +147,9 @@ func (act BatchTaskTCloudCreateListenerAction) Run(kt run.ExecuteKit, params any
 	return results, nil
 }
 
-func (act BatchTaskTCloudCreateListenerAction) createSingleListener(kt *kit.Kit, vendor enumor.Vendor, detailId string,
+func (act BatchTaskTCloudCreateListenerAction) createSingleListener(kt *kit.Kit, vendor enumor.Vendor,
 	req *hclb.TCloudListenerCreateReq) (*core.CloudCreateResult, error) {
 
-	detailList, err := actionflow.ListTaskDetail(kt, []string{detailId})
-	if err != nil {
-		logs.Errorf("fail to query task detail, err: %v, rid: %s", err, kt.Rid)
-		return nil, err
-	}
-	detail := detailList[0]
-	if detail.State == enumor.TaskDetailCancel {
-		// 任务被取消，跳过该任务, 直接成功即可
-		return nil, nil
-	}
-	if detail.State != enumor.TaskDetailInit {
-		return nil, errf.Newf(errf.InvalidParameter, "task management detail(%s) status(%s) is not init",
-			detail.ID, detail.State)
-	}
 	lbl, err := act.checkListenerExists(kt, vendor, req)
 	if err != nil {
 		return nil, err
@@ -143,11 +157,6 @@ func (act BatchTaskTCloudCreateListenerAction) createSingleListener(kt *kit.Kit,
 	if lbl != nil {
 		// 已存在且参数一致，认为创建成功
 		return &core.CloudCreateResult{ID: lbl.ID, CloudID: lbl.CloudID}, nil
-	}
-
-	// 更新任务状态为 running
-	if err = actionflow.BatchUpdateTaskDetailState(kt, []string{detailId}, enumor.TaskDetailRunning); err != nil {
-		return nil, fmt.Errorf("fail to update detail to running, err: %v", err)
 	}
 
 	var lblResp *hclb.ListenerCreateResult
