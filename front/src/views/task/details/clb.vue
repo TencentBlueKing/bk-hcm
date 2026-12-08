@@ -172,7 +172,7 @@ watch(status, (newStatus) => {
 watchEffect(async () => {
   const operations = taskDetails.value?.operations ?? [];
   const taskOps = Array.isArray(operations) ? operations : [operations];
-  const title = taskOps.map((op) => TASK_CLB_TYPE_NAME[op]).join(',');
+  const title = taskOps.map((op) => TASK_CLB_TYPE_NAME[op] || op).join(',');
 
   setTitle(title);
 });
