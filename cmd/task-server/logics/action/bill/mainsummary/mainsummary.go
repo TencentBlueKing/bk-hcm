@@ -196,7 +196,7 @@ func calRMBCost(req *bill.BillSummaryMainUpdateReq, exchangeRate *decimal.Decima
 func (act *MainAccountSummaryAction) getExchangeRate(kt *kit.Kit, fromCurrency, toCurrency enumor.CurrencyCode,
 	billYear, billMonth int) (*decimal.Decimal, error) {
 
-	if fromCurrency == toCurrency {
+	if fromCurrency.Equal(toCurrency) {
 		one := decimal.NewFromInt(1)
 		return &one, nil
 	}
@@ -420,7 +420,7 @@ func (act *MainAccountSummaryAction) getAdjustmentSummary(kt *kit.Kit, opt *Main
 				return nil, fmt.Errorf("get adjustment item cost failed, err: %+v", err)
 			}
 			cost = cost.Add(adjCost)
-			if len(item.Currency) != 0 && currency != item.Currency {
+			if len(item.Currency) != 0 && !currency.Equal(item.Currency) {
 				return nil, fmt.Errorf("adjustment currency mismatch, want: %s ,got: %s", currency, item.Currency)
 			}
 		}
