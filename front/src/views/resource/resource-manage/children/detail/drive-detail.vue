@@ -148,28 +148,35 @@ const settingFields = computed<FieldList>(() => [
     name: '是否加密',
     value: formatDiskBoolean(detail.value.extension?.encrypted),
   },
-  {
-    name: '挂载主机',
-    prop: 'instance_id',
-    txtBtn(id: string) {
-      const routeInfo: any = {};
-      if (whereAmI.value === Senarios.business) {
-        Object.assign(routeInfo, {
-          name: MENU_BUSINESS_HOST_DETAILS,
-          params: { bizId: route.params.bizId, id },
-          query: { vendor: detail.value.vendor },
-        });
-      } else {
-        // 挂载主机与硬盘厂商相同
-        Object.assign(routeInfo, {
-          name: MENU_RESOURCE_DETAIL,
-          params: { resourceType: 'host', id },
-          query: { accountId: route.query.accountId, vendor: detail.value.vendor },
-        });
+  !detail.value.instance_id && detail.value.vendor === 'tcloud' && isAttached.value
+    ? {
+        name: '挂载主机',
+        value: detail.value.extension?.instance_id
+          ? `${detail.value.extension.instance_id}（待同步）`
+          : '主机关联待同步',
       }
-      routerAction.redirect(routeInfo, { history: true });
-    },
-  },
+    : {
+        name: '挂载主机',
+        prop: 'instance_id',
+        txtBtn(id: string) {
+          const routeInfo: any = {};
+          if (whereAmI.value === Senarios.business) {
+            Object.assign(routeInfo, {
+              name: MENU_BUSINESS_HOST_DETAILS,
+              params: { bizId: route.params.bizId, id },
+              query: { vendor: detail.value.vendor },
+            });
+          } else {
+            // 挂载主机与硬盘厂商相同
+            Object.assign(routeInfo, {
+              name: MENU_RESOURCE_DETAIL,
+              params: { resourceType: 'host', id },
+              query: { accountId: route.query.accountId, vendor: detail.value.vendor },
+            });
+          }
+          routerAction.redirect(routeInfo, { history: true });
+        },
+      },
   {
     name: '是否挂载',
     value: formatDiskBoolean(isAttached.value),
