@@ -18,7 +18,7 @@
  */
 
 /*
-    SQLVER=0079,HCMVER=v9.9.9
+    SQLVER=0058,HCMVER=v1.9.7
 
     Notes:
     1. sub_account_secret 修改 last_used_time 字段类型为 varchar
@@ -30,6 +30,6 @@ ALTER TABLE `sub_account_secret`
     MODIFY COLUMN `last_used_time` varchar(64) DEFAULT NULL COMMENT '密钥上次调用时间';
 
 CREATE OR REPLACE VIEW `hcm_version`(`hcm_ver`, `sql_ver`) AS
-SELECT 'v9.9.9' as `hcm_ver`, '9999' as `sql_ver`;
+SELECT 'v1.9.7' as `hcm_ver`, '0058' as `sql_ver`;
 
 COMMIT;
