@@ -90,10 +90,7 @@ const fields = ref<FieldList>([
   },
   {
     name: '安全组ID',
-    prop: fieldPath('extension.cloud_security_group_ids'), // cloud_security_group_ids
-    render(cell: string) {
-      return cell || '--';
-    },
+    prop: fieldPath('extension.cloud_security_group_ids'),
   },
   {
     name: 'MAC地址',

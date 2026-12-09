@@ -36,7 +36,7 @@ export default defineComponent({
       return this.fields.map((field) => {
         return {
           ...field,
-          value: field.value || get(this.detail, field.prop ?? ''),
+          value: field.value === undefined && field.prop ? get(this.detail, field.prop) : field.value,
         };
       });
     },

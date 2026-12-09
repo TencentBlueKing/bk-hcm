@@ -20,7 +20,7 @@ type BaseField = {
   getAuthSign?: () => IAuthSign | IAuthSign[];
 };
 type FieldWithRenderString = BaseField & {
-  render: (value: BaseField['value']) => string | number | string[];
+  render: (value: BaseField['value']) => string | number | boolean | string[];
   copyContent?: CopyContent; // 可选
 };
 type FieldWithRenderJSX = BaseField & {

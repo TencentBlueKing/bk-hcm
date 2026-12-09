@@ -17,7 +17,7 @@ const props = defineProps({
   },
 });
 
-const azureCvmField = extensionPath<VendorResource<Cvm, 'azure'>>();
+const azureEipField = extensionPath<VendorResource<Eip, 'azure'>>();
 
 const resourceStore = useResourceStore();
 const isResourcePage: any = inject('isResourcePage');
@@ -51,8 +51,8 @@ const columns = ref([
   {
     label: 'IP类型',
     field: 'address_type',
-    render: ({ data }: { data: Eip }) =>
-      (data.vendor === 'gcp' ? data.extension?.address_type : undefined) ?? data.address_type,
+    render: ({ row }: { row: Eip }) =>
+      (row.vendor === 'gcp' && row.extension?.address_type) || row.address_type || '--',
   },
   {
     label: '备注',
@@ -146,7 +146,7 @@ const rules = [
 
 if (props.data.vendor === 'azure') {
   rules.push({
-    field: azureCvmField('extension.resource_group_name'),
+    field: azureEipField('extension.resource_group_name'),
     op: 'json_eq',
     value: props.data.extension?.resource_group_name,
   });
@@ -283,12 +283,12 @@ watch(
           {
             label: '计费模式',
             field: 'internet_charge_type',
-            render: ({ data }: { data: VendorResource<Eip, 'tcloud'> }) => data.extension?.internet_charge_type,
+            render: ({ row }: { row: VendorResource<Eip, 'tcloud'> }) => row.extension?.internet_charge_type || '--',
           },
           {
             label: '带宽上限',
             field: 'bandwidth',
-            render: ({ data }: { data: VendorResource<Eip, 'tcloud'> }) => data.extension?.bandwidth,
+            render: ({ row }: { row: VendorResource<Eip, 'tcloud'> }) => row.extension?.bandwidth ?? '--',
           },
         ],
       );
