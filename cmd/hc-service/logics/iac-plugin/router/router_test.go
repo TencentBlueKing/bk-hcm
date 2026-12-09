@@ -494,7 +494,7 @@ func TestRouter_ResolveProviderConfig(t *testing.T) {
 	require.NoError(t, err)
 	kt := kit.New()
 
-	t.Run("merge valid provider_config overrides fields and clears nil optional key", func(t *testing.T) {
+	t.Run("merge valid provider_config overrides fields and skips nil key", func(t *testing.T) {
 		ctx, err := r.Resolve(kt, proto.CommonInstanceReq{
 			Plugin:           "tcloud",
 			PluginInstanceID: "inst-1",
@@ -505,6 +505,7 @@ func TestRouter_ResolveProviderConfig(t *testing.T) {
 		assert.Equal(t, map[string]any{
 			"secret_id":  "AK-1",
 			"secret_key": "SK-OVERRIDE",
+			"region":     "ap-guangzhou",
 		}, ctx.Properties)
 	})
 

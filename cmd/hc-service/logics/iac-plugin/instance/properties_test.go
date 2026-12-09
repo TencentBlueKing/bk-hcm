@@ -68,10 +68,18 @@ func TestMergeAndValidateProviderConfig(t *testing.T) {
 			want:           newBaseProps(),
 		},
 		{
-			name:      "override normal and sensitive fields, replace nested slice, delete nil key",
+			name:           "all nil provider_config preserves baseProps",
+			block:          block,
+			baseProps:      newBaseProps(),
+			providerConfig: map[string]any{"region": nil, "secret_id": nil},
+			want:           newBaseProps(),
+		},
+		{
+			name:      "override normal and sensitive fields, replace nested slice, skip nil key",
 			block:     block,
 			baseProps: newBaseProps(),
 			providerConfig: map[string]any{
+				"secret_id":   nil,
 				"secret_key":  "SK-002-OVERRIDE",
 				"region":      nil,
 				"assume_role": []any{map[string]any{"role_arn": "arn:new-1"}},
@@ -79,6 +87,7 @@ func TestMergeAndValidateProviderConfig(t *testing.T) {
 			want: map[string]any{
 				"secret_id":   "AKID-001",
 				"secret_key":  "SK-002-OVERRIDE",
+				"region":      "ap-guangzhou",
 				"assume_role": []any{map[string]any{"role_arn": "arn:new-1"}},
 			},
 		},
@@ -117,13 +126,6 @@ func TestMergeAndValidateProviderConfig(t *testing.T) {
 			baseProps:      newBaseProps(),
 			providerConfig: map[string]any{"account_id": "10001"},
 			wantErrSubstr:  `property "account_id" is computed read-only`,
-		},
-		{
-			name:           "reject explicit nil clearing required property",
-			block:          block,
-			baseProps:      newBaseProps(),
-			providerConfig: map[string]any{"secret_id": nil},
-			wantErrSubstr:  `required property "secret_id" is missing`,
 		},
 		{
 			name:           "reject nested block missing required sub-field without leaking secret",

@@ -32,7 +32,7 @@ import (
 )
 
 // MergeAndValidateProviderConfig 将北向传入的 providerConfig 按顶层键覆盖合并到实例属性，并按 Provider Schema 校验。
-// providerConfig 为空时直接返回原属性；显式传入 nil 的键会从结果中移除以清空实例默认值。
+// 对齐 Terraform null 语义：providerConfig 中值为 nil 的键跳过不覆盖，沿用实例默认属性。
 func MergeAndValidateProviderConfig(block *tfjson.SchemaBlock, baseProps, providerConfig map[string]any) (
 	map[string]any, error) {
 
@@ -40,8 +40,16 @@ func MergeAndValidateProviderConfig(block *tfjson.SchemaBlock, baseProps, provid
 		return baseProps, nil
 	}
 
-	merged := maps.MapMerge(baseProps, providerConfig)
-	maps.DeleteFunc(merged, func(_ string, v any) bool { return v == nil })
+	merged := maps.Clone(baseProps)
+	if merged == nil {
+		merged = make(map[string]any, len(providerConfig))
+	}
+	for k, v := range providerConfig {
+		if v == nil {
+			continue
+		}
+		merged[k] = v
+	}
 
 	if _, _, err := splitAndValidateProperties(block, merged); err != nil {
 		return nil, err

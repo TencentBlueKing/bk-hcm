@@ -36,18 +36,17 @@ import (
 func InitService(c *capability.Capability) {
 	s := &svc{httpPlugin: c.HTTPPlugin, router: c.PluginRouter}
 
-	h := rest.NewHandler()
+	h := rest.NewMaskedHandler()
 
 	h.Add("RegisterHTTPIaCPlugin", http.MethodPost, "/iac_plugins/http/register", s.RegisterHTTPIaCPlugin)
 	h.Add("UpgradeHTTPIaCPlugin", http.MethodPost, "/iac_plugins/http/upgrade", s.UpgradeHTTPIaCPlugin)
 	h.Add("UpdateHTTPIaCPlugin", http.MethodPost, "/iac_plugins/http/update", s.UpdateHTTPIaCPlugin)
-	initPluginInstanceService(c, h)
-	h.Load(c.WebService)
 
-	// 北向路由会开启 Handler 级的 WithoutBodyLog，新建独立 Handler 避免影响上面插件管理路由的请求体日志。
-	nb := rest.NewHandler()
-	s.initNorthboundRoutes(nb)
-	nb.Load(c.WebService)
+	initPluginInstanceService(c, h)
+
+	s.initNorthboundRoutes(h)
+
+	h.Load(c.WebService)
 }
 
 type svc struct {

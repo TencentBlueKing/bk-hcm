@@ -54,6 +54,14 @@ func NewHandler() *Handler {
 	}
 }
 
+// NewMaskedHandler creates a restfull handler that masks request bodies in server-side logs,
+// regardless of URL path or verbose log level.
+func NewMaskedHandler() *Handler {
+	h := NewHandler()
+	h.skipLogBody = true
+	return h
+}
+
 // action defines a http request action
 type action struct {
 	Verb    string
@@ -72,12 +80,6 @@ type Handler struct {
 // Path defines the root path of the handler.
 func (r *Handler) Path(path string) {
 	r.rootPath = strings.TrimRight(path, "/")
-}
-
-// WithoutBodyLog disables plaintext request body logging for all actions loaded by this handler,
-// regardless of URL path or verbose log level.
-func (r *Handler) WithoutBodyLog() {
-	r.skipLogBody = true
 }
 
 // Add add a http handler
