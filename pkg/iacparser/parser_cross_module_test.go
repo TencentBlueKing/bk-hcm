@@ -404,6 +404,22 @@ func TestParser_Parse_CycleAndDepthErrors(t *testing.T) {
 			req:         buildDeepModuleChainReq(18),
 			errContains: "recursion depth",
 		},
+		{
+			name: "cycle caused by module consuming default provider that references its own output",
+			req: buildModReq(map[string]string{
+				".":     "provider \"kubernetes\" {\n  plugin_instance_id = \"k1\"\n  host = module.tke.endpoint\n}\nmodule \"tke\" { source = \"./tke\" }",
+				"./tke": "resource \"kubernetes_namespace\" \"sys\" { name = \"kube-system\" }\noutput \"endpoint\" { value = kubernetes_namespace.sys.id }",
+			}),
+			errContains: "cycle",
+		},
+		{
+			name: "multi-instance module referencing its own earlier instance output rejected",
+			req: buildModReq(map[string]string{
+				".":     "module \"vpc\" {\n  count  = 2\n  source = \"./sub\"\n  in_v   = count.index == 1 ? module.vpc[0].out_v : \"init\"\n}",
+				"./sub": "variable \"in_v\" {}\noutput \"out_v\" { value = var.in_v }",
+			}),
+			errContains: "cycle",
+		},
 	}
 
 	parser := NewParser()
@@ -477,4 +493,141 @@ func buildDeepModuleChainReq(levels int) *ParseReq {
 		"main.tf": []byte(`locals { x = 1 }`),
 	}
 	return &ParseReq{Modules: mods}
+}
+
+// buildModReq converts module path -> main.tf string map into a ParseReq.
+func buildModReq(mods map[string]string) *ParseReq {
+	out := make(map[string]map[string][]byte, len(mods))
+	for k, tf := range mods {
+		out[k] = map[string][]byte{"main.tf": []byte(tf)}
+	}
+	return &ParseReq{Modules: out}
+}
+
+// TestParser_Parse_CrossModuleProviderConfig tests cross-module provider_config propagation, child overrides,
+// lazy aliased/unaliased sibling module output resolution without false cycles, and grandchild propagation via locals.
+func TestParser_Parse_CrossModuleProviderConfig(t *testing.T) {
+	testCases := []struct {
+		name    string
+		req     *ParseReq
+		checkFn func(t *testing.T, blocks map[string]*Block)
+	}{
+		{
+			name: "explicit mapping, default inheritance, and child local provider override",
+			req: buildModReq(map[string]string{
+				".": `
+provider "bkcmdb"           { plugin_instance_id = "cmdb-01" }
+data "bkcmdb_set" "cluster" { set_name = "prod-nj" }
+provider "tencentcloud" {
+  plugin_instance_id = "tc-gz-01"
+  region             = "ap-guangzhou"
+}
+provider "tencentcloud" {
+  alias              = "nj"
+  plugin_instance_id = "tc-nj-01"
+  protocol           = "HTTPS"
+  region             = data.bkcmdb_set.cluster.region
+}
+module "network" {
+  source    = "./modules/child"
+  providers = { tencentcloud = tencentcloud.nj }
+}
+module "dev"            { source = "./modules/child" }
+module "local_override" { source = "./modules/override" }`,
+				"./modules/child":    `resource "tencentcloud_vpc" "main" { cidr_block = "10.0.0.0/16" }`,
+				"./modules/override": "provider \"tencentcloud\" {\n  plugin_instance_id = \"tc-bj-local\"\n  region = \"ap-beijing\"\n}\nresource \"tencentcloud_vpc\" \"main\" { cidr_block = \"10.1.0.0/16\" }",
+			}),
+			checkFn: func(t *testing.T, blocks map[string]*Block) {
+				assert.Len(t, blocks, 4)
+				netVPC := blocks["module.network.tencentcloud_vpc.main"]
+				assert.Equal(t, "tc-nj-01", netVPC.PluginInstanceID)
+				assert.Equal(t, map[string]any{"protocol": "HTTPS"}, netVPC.ProviderConfig)
+				assert.Equal(t, map[string]string{"region": "data.bkcmdb_set.cluster.region"}, netVPC.ProviderPendingExprs)
+				assert.Equal(t, []string{"data.bkcmdb_set.cluster"}, netVPC.DependsOn)
+
+				devVPC := blocks["module.dev.tencentcloud_vpc.main"]
+				assert.Equal(t, "tc-gz-01", devVPC.PluginInstanceID)
+				assert.Equal(t, map[string]any{"region": "ap-guangzhou"}, devVPC.ProviderConfig)
+				assert.Nil(t, devVPC.ProviderPendingExprs)
+
+				overrideVPC := blocks["module.local_override.tencentcloud_vpc.main"]
+				assert.Equal(t, "tc-bj-local", overrideVPC.PluginInstanceID)
+				assert.Equal(t, map[string]any{"region": "ap-beijing"}, overrideVPC.ProviderConfig)
+			},
+		},
+		{
+			name: "aliased provider referencing sibling module output declared after consumer module",
+			req: buildModReq(map[string]string{
+				".": `
+module "app" {
+  source    = "./modules/app"
+  providers = { kubernetes = kubernetes.tke }
+}
+provider "tencentcloud" { plugin_instance_id = "tc-01" }
+provider "kubernetes" {
+  alias              = "tke"
+  plugin_instance_id = "k8s-01"
+  host               = module.tke.endpoint
+}
+module "tke" { source = "./modules/tke" }`,
+				"./modules/tke": "resource \"tencentcloud_tke_cluster\" \"main\" { cluster_name = \"prod\" }\noutput \"endpoint\" { value = tencentcloud_tke_cluster.main.cluster_external_endpoint }",
+				"./modules/app": `resource "kubernetes_deployment" "web" { name = "nginx" }`,
+			}),
+			checkFn: func(t *testing.T, blocks map[string]*Block) {
+				assert.Len(t, blocks, 2)
+				web := blocks["module.app.kubernetes_deployment.web"]
+				assert.Equal(t, "k8s-01", web.PluginInstanceID)
+				assert.Nil(t, web.ProviderConfig)
+				assert.Equal(t, map[string]string{"host": "module.tke.tencentcloud_tke_cluster.main.cluster_external_endpoint"}, web.ProviderPendingExprs)
+				assert.Equal(t, []string{"module.tke.tencentcloud_tke_cluster.main"}, web.DependsOn)
+			},
+		},
+		{
+			name: "default unaliased provider via local and grandchild module without false cycle on tke module",
+			req: buildModReq(map[string]string{
+				".": `
+locals {
+  api_url     = "https://${module.tke.endpoint}:443"
+  cluster_tag = module.tke.cluster_id
+}
+module "app" {
+  source = "./modules/app"
+  tag    = local.cluster_tag
+}
+provider "tencentcloud" { plugin_instance_id = "tc-01" }
+provider "kubernetes" {
+  plugin_instance_id = "k8s-01"
+  insecure           = false
+  host               = local.api_url
+}
+module "tke" { source = "./modules/tke" }`,
+				"./modules/tke": "resource \"tencentcloud_tke_cluster\" \"main\" { cluster_name = \"prod\" }\noutput \"endpoint\" { value = tencentcloud_tke_cluster.main.endpoint }\noutput \"cluster_id\" { value = tencentcloud_tke_cluster.main.id }",
+				"./modules/app": "variable \"tag\" {}\nmodule \"svc\" {\n  source = \"./modules/svc\"\n  tag    = var.tag\n}",
+				"./modules/svc": "variable \"tag\" {}\nresource \"kubernetes_service\" \"api\" { label = var.tag }",
+			}),
+			checkFn: func(t *testing.T, blocks map[string]*Block) {
+				assert.Len(t, blocks, 2)
+				svc := blocks["module.app.module.svc.kubernetes_service.api"]
+				assert.Equal(t, map[string]any{"insecure": false}, svc.ProviderConfig)
+				assert.Equal(t, map[string]string{"host": `"https://${module.tke.tencentcloud_tke_cluster.main.endpoint}:443"`}, svc.ProviderPendingExprs)
+				assert.Equal(t, map[string]string{"label": "module.tke.tencentcloud_tke_cluster.main.id"}, svc.PendingExprs)
+				assert.Equal(t, []string{"module.tke.tencentcloud_tke_cluster.main"}, svc.DependsOn)
+			},
+		},
+	}
+
+	parser := NewParser()
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := parser.Parse(tc.req)
+			if !assert.NoError(t, err) || !assert.NotNil(t, res) {
+				return
+			}
+			blockMap := make(map[string]*Block, len(res.Blocks))
+			for _, b := range res.Blocks {
+				blockMap[b.BlockID] = b
+			}
+			tc.checkFn(t, blockMap)
+		})
+	}
 }

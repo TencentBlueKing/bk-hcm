@@ -107,6 +107,10 @@ type Block struct {
 	// PendingExprs 留到阶段二再算的动态表达式，key 是顶层字段名或结构化路径（如 "subnet_id"、"tags[0].value"、
 	// `labels_map["app.k8s.io/name"]["value"]`），value 是改写后的表达式
 	PendingExprs map[string]string `json:"pending_exprs,omitempty"`
+	// ProviderConfig 绑定 provider 的静态额外配置（嵌套动态叶子填 nil 占位），无额外参数时为 nil
+	ProviderConfig map[string]any `json:"provider_config,omitempty"`
+	// ProviderPendingExprs 绑定 provider 的待求值动态表达式，key 为顶层字段名或结构化路径，无动态表达式时为 nil
+	ProviderPendingExprs map[string]string `json:"provider_pending_exprs,omitempty"`
 	// Lifecycle 从块内提取出来的 lifecycle 配置，不会放进业务 Config
 	Lifecycle *Lifecycle `json:"lifecycle,omitempty"`
 }

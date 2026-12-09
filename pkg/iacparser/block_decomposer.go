@@ -41,30 +41,85 @@ var metaArgNames = map[string]bool{
 	"depends_on": true,
 }
 
-// resolveNorthboundTriplet 确定节点调用哪个插件（plugin）和哪个插件实例（plugin_instance_id）。
+// providerMetaArgNames 是 provider 块顶层的平台元参数，用于标识实例与别名，不放进 ProviderConfig。
+var providerMetaArgNames = map[string]bool{
+	"alias":              true,
+	"plugin_instance_id": true,
+}
+
+// decomposeProviderBlock 剥离 alias 与 plugin_instance_id 后拆解 provider 块体，提取额外配置、动态表达式与上游依赖。
+func decomposeProviderBlock(blk *hclsyntax.Block, instanceID string, ctx *moduleEvalCtx) (*resolvedProvider, error) {
+	for _, sub := range blk.Body.Blocks {
+		if sub.Type == "lifecycle" {
+			return nil, fmt.Errorf("lifecycle block is not allowed in provider")
+		}
+	}
+	cfg := make(map[string]any)
+	pending := make(map[string]string)
+
+	var attrDeps []string
+	var err error
+	cfg, pending, attrDeps, err = decomposeBodyAttributes(blk.Body, "", cfg, pending, providerMetaArgNames, ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var nestedDeps []string
+	cfg, pending, nestedDeps, _, err = decomposeNestedBlocks(blk.Body, "", cfg, pending, ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(cfg) == 0 {
+		cfg = nil
+	}
+	if len(pending) == 0 {
+		pending = nil
+	}
+	return &resolvedProvider{
+		pluginInstanceID:     instanceID,
+		providerConfig:       cfg,
+		providerPendingExprs: pending,
+		providerDependencies: dedupAndSortStrings(append(attrDeps, nestedDeps...)),
+	}, nil
+}
+
+// cloneProviderConfig 深拷贝非空的 provider 静态配置，空配置保持返回 nil。
+func cloneProviderConfig(cfg map[string]any) map[string]any {
+	if len(cfg) == 0 {
+		return nil
+	}
+	return deepCopyMap(cfg)
+}
+
+// resolveNorthboundTriplet 确定节点调用哪个插件（plugin）并按需解析对应的 providerDef 配置。
 // 默认从 typeName 的下划线前缀取 plugin（比如 "tencentcloud_subnet" 取 "tencentcloud"）并查找默认 provider；
-// 如果块里写了 provider = tencentcloud.prod，就按指定的插件和别名去查对应的 plugin_instance_id。
-func resolveNorthboundTriplet(typeName string, providerExpr hclsyntax.Expression, providers map[providerKey]string) (
-	string, string, error) {
+// 如果块里写了 provider = tencentcloud.prod，就按指定的插件和别名去查对应的 provider 配置。
+func resolveNorthboundTriplet(typeName string, providerExpr hclsyntax.Expression,
+	providers map[providerKey]*providerDef) (string, *resolvedProvider, error) {
 
 	plugin, err := extractPluginFromTypeName(typeName)
 	if err != nil {
-		return "", "", err
+		return "", nil, err
 	}
 	alias := ""
 	if providerExpr != nil {
 		provPlugin, provAlias, err := parseProviderRefExpr(providerExpr)
 		if err != nil {
-			return "", "", err
+			return "", nil, err
 		}
 		plugin = provPlugin
 		alias = provAlias
 	}
-	instanceID, ok := providers[providerKey{plugin: plugin, alias: alias}]
-	if !ok || instanceID == "" {
-		return "", "", fmt.Errorf("missing provider configuration for plugin %q (alias %q)", plugin, alias)
+	def, ok := providers[providerKey{plugin: plugin, alias: alias}]
+	if !ok || def == nil || def.pluginInstanceID == "" {
+		return "", nil, fmt.Errorf("missing provider configuration for plugin %q (alias %q)", plugin, alias)
 	}
-	return plugin, instanceID, nil
+	prov, err := getOrResolveProvider(def)
+	if err != nil {
+		return "", nil, err
+	}
+	return plugin, prov, nil
 }
 
 // parseProviderRefExpr 解析块里的 provider = <plugin> 或 provider = <plugin>.<alias> 引用。
@@ -115,7 +170,7 @@ func decomposeImportBlock(imp *hclsyntax.Block, ctx *moduleEvalCtx) (*Block, err
 	if provAttr, ok := imp.Body.Attributes["provider"]; ok {
 		provExpr = provAttr.Expr
 	}
-	plugin, instanceID, err := resolveNorthboundTriplet(typeName, provExpr, ctx.providers)
+	plugin, prov, err := resolveNorthboundTriplet(typeName, provExpr, ctx.providers)
 	if err != nil {
 		return nil, err
 	}
@@ -127,6 +182,7 @@ func decomposeImportBlock(imp *hclsyntax.Block, ctx *moduleEvalCtx) (*Block, err
 		return nil, fmt.Errorf("import id for %s.%s must evaluate to a static string", typeName, resName)
 	}
 	var deps []string
+	deps = append(deps, prov.providerDependencies...)
 	if depAttr, ok := imp.Body.Attributes["depends_on"]; ok {
 		explicitDeps, err := evalExplicitDependsOn(depAttr.Expr, ctx)
 		if err != nil {
@@ -136,13 +192,15 @@ func decomposeImportBlock(imp *hclsyntax.Block, ctx *moduleEvalCtx) (*Block, err
 	}
 	localID := fmt.Sprintf("import.%s.%s", typeName, resName)
 	return &Block{
-		BlockID:          joinModulePrefix(ctx.modulePrefix, localID),
-		Kind:             enumor.BlockKindImport,
-		Plugin:           plugin,
-		PluginInstanceID: instanceID,
-		TypeName:         typeName,
-		DependsOn:        dedupAndSortStrings(deps),
-		Config:           map[string]any{"import_id": idVal.ctyVal.AsString()},
+		BlockID:              joinModulePrefix(ctx.modulePrefix, localID),
+		Kind:                 enumor.BlockKindImport,
+		Plugin:               plugin,
+		PluginInstanceID:     prov.pluginInstanceID,
+		TypeName:             typeName,
+		DependsOn:            dedupAndSortStrings(deps),
+		Config:               map[string]any{"import_id": idVal.ctyVal.AsString()},
+		ProviderConfig:       cloneProviderConfig(prov.providerConfig),
+		ProviderPendingExprs: maps.Clone(prov.providerPendingExprs),
 	}, nil
 }
 
@@ -161,7 +219,7 @@ func decomposeNodeBlockInstance(node *hclsyntax.Block, inst instanceDesc, ctx *m
 	if provAttr, ok := node.Body.Attributes["provider"]; ok {
 		provExpr = provAttr.Expr
 	}
-	plugin, instanceID, err := resolveNorthboundTriplet(typeName, provExpr, instCtx.providers)
+	plugin, prov, err := resolveNorthboundTriplet(typeName, provExpr, instCtx.providers)
 	if err != nil {
 		return nil, err
 	}
@@ -171,6 +229,7 @@ func decomposeNodeBlockInstance(node *hclsyntax.Block, inst instanceDesc, ctx *m
 	config := make(map[string]any)
 	pendingExprs := make(map[string]string)
 	var deps []string
+	deps = append(deps, prov.providerDependencies...)
 
 	// 如果同模块里有指向当前 resource 的 import 块，自动让 resource 依赖对应的 import 节点
 	impLocalID := fmt.Sprintf("import.%s.%s%s", typeName, name, inst.suffix)
@@ -180,7 +239,9 @@ func decomposeNodeBlockInstance(node *hclsyntax.Block, inst instanceDesc, ctx *m
 	}
 
 	var attrDeps []string
-	config, pendingExprs, attrDeps, err = decomposeBodyAttributes(node.Body, "", config, pendingExprs, instCtx)
+	config, pendingExprs, attrDeps, err = decomposeBodyAttributes(
+		node.Body, "", config, pendingExprs, metaArgNames, instCtx,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("block %s: %w", fullBlockID, err)
 	}
@@ -207,15 +268,17 @@ func decomposeNodeBlockInstance(node *hclsyntax.Block, inst instanceDesc, ctx *m
 		pendingOut = pendingExprs
 	}
 	return &Block{
-		BlockID:          fullBlockID,
-		Kind:             kind,
-		Plugin:           plugin,
-		PluginInstanceID: instanceID,
-		TypeName:         typeName,
-		DependsOn:        dedupAndSortStrings(deps),
-		Config:           config,
-		PendingExprs:     pendingOut,
-		Lifecycle:        lc,
+		BlockID:              fullBlockID,
+		Kind:                 kind,
+		Plugin:               plugin,
+		PluginInstanceID:     prov.pluginInstanceID,
+		TypeName:             typeName,
+		DependsOn:            dedupAndSortStrings(deps),
+		Config:               config,
+		PendingExprs:         pendingOut,
+		ProviderConfig:       cloneProviderConfig(prov.providerConfig),
+		ProviderPendingExprs: maps.Clone(prov.providerPendingExprs),
+		Lifecycle:            lc,
 	}, nil
 }
 
@@ -231,13 +294,14 @@ func buildModuleNodeID(kind enumor.BlockKind, typeName, name, suffix string) str
 // 静态属性直接写进 targetMap；动态属性如果是顶层字段（dotPrefix == ""）只记进 pendingExprs，
 // 如果是嵌套子块里的字段（比如 dotPrefix == "tags[0]"），会在 targetMap 里填 nil 占位并记进 pendingExprs["tags[0].value"]。
 func decomposeBodyAttributes(body *hclsyntax.Body, dotPrefix string, targetMap map[string]any,
-	pendingExprs map[string]string, ctx *moduleEvalCtx) (map[string]any, map[string]string, []string, error) {
+	pendingExprs map[string]string, skipTopAttrs map[string]bool, ctx *moduleEvalCtx) (
+	map[string]any, map[string]string, []string, error) {
 
 	attrNames := maps.Keys(body.Attributes)
 	sort.Strings(attrNames)
 	var deps []string
 	for _, name := range attrNames {
-		if dotPrefix == "" && metaArgNames[name] {
+		if dotPrefix == "" && skipTopAttrs[name] {
 			continue
 		}
 		attr := body.Attributes[name]
@@ -430,7 +494,7 @@ func decomposeNestedBlocks(body *hclsyntax.Body, dotPrefix string, targetMap map
 			var aDeps, nDeps []string
 			var err error
 			subMap, pendingExprs, aDeps, err = decomposeBodyAttributes(subBlk.Body, subPrefix, subMap, pendingExprs,
-				ctx)
+				nil, ctx)
 			if err != nil {
 				return nil, nil, nil, nil, err
 			}

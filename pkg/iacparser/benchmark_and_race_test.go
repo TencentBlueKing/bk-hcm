@@ -39,6 +39,11 @@ provider "tencentcloud" { plugin_instance_id = "00000001" }
 provider "tencentcloud" {
   alias              = "prod"
   plugin_instance_id = "00000009"
+  protocol           = "HTTPS"
+  region             = data.bkcmdb_biz.target.region
+  assume_role {
+    role_arn = "qcs::cam::uin/1001:roleName/prod"
+  }
 }
 provider "bkcmdb" { plugin_instance_id = "00000002" }
 
@@ -126,6 +131,7 @@ func buildBenchmarkEvalReq() *EvalReq {
 func TestParser_ConcurrentSafety(t *testing.T) {
 	parser := NewParser()
 	parseReq := buildThreeModuleProjectReq()
+	lazyProvReq := build50BlocksProjectReq()
 	evalReq := buildBenchmarkEvalReq()
 
 	const goroutines = 50
@@ -140,6 +146,11 @@ func TestParser_ConcurrentSafety(t *testing.T) {
 			assert.NoError(t, pErr)
 			assert.NotNil(t, pRes)
 			assert.Len(t, pRes.Blocks, 5)
+
+			lpRes, lpErr := parser.Parse(lazyProvReq)
+			assert.NoError(t, lpErr)
+			assert.NotNil(t, lpRes)
+			assert.Len(t, lpRes.Blocks, 50)
 
 			eRes, eErr := parser.EvalBlock(evalReq)
 			assert.NoError(t, eErr)

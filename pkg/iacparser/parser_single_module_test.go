@@ -568,3 +568,180 @@ func TestGoToCtyAndCtyToGo(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "null", nullLit)
 }
+
+// TestParser_Parse_ProviderConfigAndBinding tests provider decomposition, binding to resource/data/import blocks,
+// deep-copy isolation, same-name field isolation, nil defaults, and Stage 2 EvalBlock backfill.
+func TestParser_Parse_ProviderConfigAndBinding(t *testing.T) {
+	fullTF := `
+variable "proto" { default = "https" }
+locals { sess = "hcm-sess" }
+provider "bkcmdb" {
+  plugin_instance_id = "cmdb-01"
+  endpoint           = "http://cmdb.internal"
+}
+provider "tencentcloud" { plugin_instance_id = "tc-default" }
+provider "tencentcloud" {
+  alias              = "nj"
+  plugin_instance_id = "tc-nj-01"
+  protocol           = upper(var.proto)
+  region             = data.bkcmdb_set.cluster.region
+  endpoints          = { vpc = "vpc.internal", cvm = data.bkcmdb_set.cluster.cvm_endpoint }
+  assume_role {
+    role_arn     = tencentcloud_cam_role.legacy.arn
+    session_name = local.sess
+  }
+}
+data "bkcmdb_set" "cluster" { set_name = "prod-nj" }
+import {
+  to = tencentcloud_cam_role.legacy
+  id = "role-legacy-01"
+}
+import {
+  to       = tencentcloud_subnet.legacy_sub
+  id       = "subnet-01"
+  provider = tencentcloud.nj
+}
+resource "tencentcloud_vpc" "main" {
+  provider   = tencentcloud.nj
+  region     = "resource-own-region"
+  cidr_block = "10.0.0.0/16"
+}`
+	topPendingOnlyTF := `
+provider "bkcmdb" { plugin_instance_id = "cmdb-01" }
+provider "tencentcloud" {
+  plugin_instance_id = "tc-01"
+  region             = data.bkcmdb_set.cluster.region
+}
+data "bkcmdb_set" "cluster"        { set_name = "sh" }
+resource "tencentcloud_vpc" "main" { cidr_block = "10.0.0.0/16" }`
+
+	parser := NewParser()
+	t.Run("top-level pending only keeps ProviderConfig nil and backfills in EvalBlock", func(t *testing.T) {
+		res, err := parser.Parse(&ParseReq{Modules: map[string]map[string][]byte{".": {"main.tf": []byte(topPendingOnlyTF)}}})
+		assert.NoError(t, err)
+		vpc := res.Blocks[1]
+		assert.Nil(t, vpc.ProviderConfig)
+		assert.Equal(t, map[string]string{"region": "data.bkcmdb_set.cluster.region"}, vpc.ProviderPendingExprs)
+		assert.Equal(t, []string{"data.bkcmdb_set.cluster"}, vpc.DependsOn)
+
+		out, err := parser.EvalBlock(&EvalReq{
+			Config:           vpc.ProviderConfig,
+			PendingExprs:     vpc.ProviderPendingExprs,
+			DependencyStates: map[string]map[string]any{"data.bkcmdb_set.cluster": {"region": "ap-shanghai"}},
+		})
+		assert.NoError(t, err)
+		assert.Equal(t, map[string]any{"region": "ap-shanghai"}, out)
+	})
+
+	t.Run("full provider decomposition, 3-kind binding, isolation, and EvalBlock backfill", func(t *testing.T) {
+		res, err := parser.Parse(&ParseReq{Modules: map[string]map[string][]byte{".": {"main.tf": []byte(fullTF)}}})
+		assert.NoError(t, err)
+		assert.Len(t, res.Blocks, 4)
+
+		// Level 0: provider without extra attrs keeps nil fields and omits JSON keys
+		roleImp, dataBlk := res.Blocks[0], res.Blocks[1]
+		assert.Equal(t, "import.tencentcloud_cam_role.legacy", roleImp.BlockID)
+		assert.Nil(t, roleImp.ProviderConfig)
+		assert.Nil(t, roleImp.ProviderPendingExprs)
+		rawJSON, err := json.Marshal(roleImp)
+		assert.NoError(t, err)
+		assert.NotContains(t, string(rawJSON), "provider_config")
+		assert.NotContains(t, string(rawJSON), "provider_pending_exprs")
+
+		assert.Equal(t, "data.bkcmdb_set.cluster", dataBlk.BlockID)
+		assert.Equal(t, map[string]any{"endpoint": "http://cmdb.internal"}, dataBlk.ProviderConfig)
+
+		// Level 1: both import and resource receive stripped, decomposed provider config and sorted deps
+		subImp, vpcBlk := res.Blocks[2], res.Blocks[3]
+		wantCfg := map[string]any{
+			"protocol":    "HTTPS",
+			"endpoints":   map[string]any{"vpc": "vpc.internal", "cvm": nil},
+			"assume_role": []any{map[string]any{"role_arn": nil, "session_name": "hcm-sess"}},
+		}
+		wantPending := map[string]string{
+			"region":                 "data.bkcmdb_set.cluster.region",
+			`endpoints["cvm"]`:         "data.bkcmdb_set.cluster.cvm_endpoint",
+			"assume_role[0].role_arn": "import.tencentcloud_cam_role.legacy.arn",
+		}
+		wantDeps := []string{"data.bkcmdb_set.cluster", "import.tencentcloud_cam_role.legacy"}
+		for _, blk := range []*Block{subImp, vpcBlk} {
+			assert.Equal(t, "tc-nj-01", blk.PluginInstanceID)
+			assert.Equal(t, wantCfg, blk.ProviderConfig)
+			assert.Equal(t, wantPending, blk.ProviderPendingExprs)
+			assert.Equal(t, wantDeps, blk.DependsOn)
+		}
+
+		// Same-name attribute isolation & deep-copy isolation across bound blocks
+		assert.Equal(t, map[string]any{"region": "resource-own-region", "cidr_block": "10.0.0.0/16"}, vpcBlk.Config)
+		vpcBlk.ProviderConfig["assume_role"].([]any)[0].(map[string]any)["session_name"] = "MUTATED"
+		vpcBlk.ProviderConfig["endpoints"].(map[string]any)["vpc"] = "MUTATED"
+		vpcBlk.ProviderPendingExprs["region"] = "MUTATED"
+		assert.Equal(t, wantCfg, subImp.ProviderConfig)
+		assert.Equal(t, wantPending, subImp.ProviderPendingExprs)
+
+		// Stage 2 EvalBlock backfill
+		evaluated, err := parser.EvalBlock(&EvalReq{
+			Config:       subImp.ProviderConfig,
+			PendingExprs: subImp.ProviderPendingExprs,
+			DependencyStates: map[string]map[string]any{
+				"data.bkcmdb_set.cluster":             {"region": "ap-nanjing", "cvm_endpoint": "cvm.nj.internal"},
+				"import.tencentcloud_cam_role.legacy": {"arn": "qcs::cam::uin/1001:roleName/hcm-worker"},
+			},
+		})
+		assert.NoError(t, err)
+		assert.Equal(t, map[string]any{
+			"protocol":    "HTTPS",
+			"region":      "ap-nanjing",
+			"endpoints":   map[string]any{"vpc": "vpc.internal", "cvm": "cvm.nj.internal"},
+			"assume_role": []any{map[string]any{"role_arn": "qcs::cam::uin/1001:roleName/hcm-worker", "session_name": "hcm-sess"}},
+		}, evaluated)
+	})
+}
+
+// TestParser_Parse_ProviderErrors tests invalid provider meta-args, disallowed lifecycle block, undefined refs, and self-cycles.
+func TestParser_Parse_ProviderErrors(t *testing.T) {
+	testCases := []struct {
+		name, tf, errContains string
+	}{
+		{
+			name:        "lifecycle block inside provider rejected",
+			tf:          "provider \"tencentcloud\" {\n  plugin_instance_id = \"tc-01\"\n  lifecycle { prevent_destroy = true }\n}",
+			errContains: "lifecycle block is not allowed in provider",
+		},
+		{
+			name:        "self-cycle via provider referencing bound resource",
+			tf:          "provider \"tencentcloud\" {\n  alias = \"self\"\n  plugin_instance_id = \"tc-01\"\n  region = tencentcloud_vpc.main.region\n}\nresource \"tencentcloud_vpc\" \"main\" { provider = tencentcloud.self }",
+			errContains: "cycle",
+		},
+		{
+			name:        "empty plugin_instance_id rejected",
+			tf:          `provider "tencentcloud" { plugin_instance_id = "" }`,
+			errContains: "plugin_instance_id cannot be empty",
+		},
+		{
+			name:        "pending plugin_instance_id rejected",
+			tf:          "provider \"bkcmdb\" { plugin_instance_id = \"c1\" }\ndata \"bkcmdb_set\" \"s\" {}\nprovider \"tencentcloud\" { plugin_instance_id = data.bkcmdb_set.s.id }",
+			errContains: "plugin_instance_id must be a static string",
+		},
+		{
+			name:        "pending provider alias rejected",
+			tf:          "provider \"bkcmdb\" { plugin_instance_id = \"c1\" }\ndata \"bkcmdb_set\" \"s\" {}\nprovider \"tencentcloud\" {\n  alias = data.bkcmdb_set.s.name\n  plugin_instance_id = \"t1\"\n}",
+			errContains: "alias must be a static string",
+		},
+		{
+			name:        "unreferenced provider with undefined resource reference rejected",
+			tf:          "provider \"tencentcloud\" {\n  plugin_instance_id = \"tc-01\"\n  region = tencentcloud_vpc.ghost.region\n}",
+			errContains: "tencentcloud_vpc.ghost",
+		},
+	}
+
+	parser := NewParser()
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := parser.Parse(&ParseReq{Modules: map[string]map[string][]byte{".": {"main.tf": []byte(tc.tf)}}})
+			assert.Error(t, err)
+			assert.Nil(t, res)
+			assert.Contains(t, err.Error(), tc.errContains)
+		})
+	}
+}

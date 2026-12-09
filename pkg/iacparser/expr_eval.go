@@ -246,18 +246,28 @@ func resolveEachRef(segs []addrSegment, ctx *moduleEvalCtx) (*evalValue, error) 
 	return nil, fmt.Errorf("invalid each reference %q: must be each.key or each.value", formatSegments(segs))
 }
 
-// resolveModuleOutputRef 解析对子模块 output 的引用 module.<模块名>.<output名>。
+// resolveModuleOutputRef 解析对子模块 output 的引用 module.<模块名>.<output名>（若目标子模块尚未展开则按需懒展开）。
 // 比如子模块 module.network 里定义了 output "subnet_id" { value = tencentcloud_subnet.app.id }，
 // 父模块引用 module.network.subnet_id 时，会直接拿到子模块里算好的 "module.network.tencentcloud_subnet.app.id"。
 func resolveModuleOutputRef(segs []addrSegment, ctx *moduleEvalCtx) (*evalValue, error) {
 	if len(segs) < 3 || segs[0].HasIndex() {
 		return nil, fmt.Errorf("invalid module output reference %q", formatSegments(segs))
 	}
+	// 拦截子模块自己引用自己（例如 count = 2 的 module "vpc"，算第 1 个实例时去读刚算完的 module.vpc[0].out）
+	if ctx != nil && ctx.visitingModules[segs[1].Name] {
+		return nil, fmt.Errorf("cycle detected between module calls involving \"module.%s\"", segs[1].Name)
+	}
 	modKey := segs[1].String()
 	outName := segs[2].Name
 	outs, ok := ctx.childOutputs[modKey]
 	if !ok {
-		return nil, fmt.Errorf("undefined module reference \"module.%s\"", modKey)
+		if err := getOrExpandChildModule(segs[1].Name, ctx); err != nil {
+			return nil, err
+		}
+		outs, ok = ctx.childOutputs[modKey]
+		if !ok {
+			return nil, fmt.Errorf("undefined module reference \"module.%s\"", modKey)
+		}
 	}
 	outVal, ok := outs[outName]
 	if !ok {

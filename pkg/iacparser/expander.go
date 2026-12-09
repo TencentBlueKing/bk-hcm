@@ -29,7 +29,6 @@ import (
 	"hcm/pkg/criteria/constant"
 	"hcm/pkg/tools/maps"
 
-	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 )
@@ -39,6 +38,43 @@ import (
 type providerKey struct {
 	plugin string
 	alias  string
+}
+
+// resolvedProvider 保存单个 provider 块拆解后的插件实例 ID、静态额外配置、动态表达式与上游依赖。
+type resolvedProvider struct {
+	pluginInstanceID     string
+	providerConfig       map[string]any
+	providerPendingExprs map[string]string
+	providerDependencies []string
+}
+
+// providerDef 表示单个模块中声明的一份 provider 定义，支持跨子模块传递与按需懒拆解。
+type providerDef struct {
+	ownerCtx         *moduleEvalCtx
+	rawBlk           *hclsyntax.Block
+	pluginInstanceID string
+	alias            string
+	resolved         *resolvedProvider
+	visiting         bool
+}
+
+// getOrResolveProvider 按需拆解并缓存 providerDef 的配置与依赖，同时检测递归环路。
+func getOrResolveProvider(def *providerDef) (*resolvedProvider, error) {
+	if def.resolved != nil {
+		return def.resolved, nil
+	}
+	plugin := def.rawBlk.Labels[0]
+	if def.visiting {
+		return nil, fmt.Errorf("cycle detected while resolving provider %q (alias %q)", plugin, def.alias)
+	}
+	def.visiting = true
+	res, err := decomposeProviderBlock(def.rawBlk, def.pluginInstanceID, def.ownerCtx)
+	def.visiting = false
+	if err != nil {
+		return nil, fmt.Errorf("provider %q (alias %q): %w", plugin, def.alias, err)
+	}
+	def.resolved = res
+	return res, nil
 }
 
 // instanceDesc 描述 module / resource / data 块按 count 或 for_each 展开后的单个实例信息。
@@ -61,6 +97,9 @@ type instanceDesc struct {
 type moduleEvalCtx struct {
 	// modulePrefix 当前模块实例的地址前缀，根模块为 ""，子模块如 "module.network" 或 "module.vpc[\"gz\"].module.sub[0]"
 	modulePrefix string
+	exp          *expander
+	depth        int
+	callStack    []string
 	rawMod       *rawModule
 	vars         map[string]*evalValue
 	locals       map[string]*evalValue
@@ -68,10 +107,14 @@ type moduleEvalCtx struct {
 	visitingLocals map[string]bool
 	// visitingNodes 记录正在计算 count / for_each 的节点名，用来检测实例数量互相引用的死循环
 	visitingNodes map[string]bool
-	providers     map[providerKey]string
+	// visitingModules 记录正在展开的子模块名，用来检测子模块间的循环引用
+	visitingModules map[string]bool
+	providers       map[providerKey]*providerDef
 	// nodeInstances 记录当前模块里每个资源/数据源/导入节点展开后的实例列表，
 	// 比如 "tencentcloud_subnet.sub": [{suffix: "[0]", ...}, {suffix: "[1]", ...}]
 	nodeInstances map[string][]instanceDesc
+	// childBlocks 子模块按需懒展开后的节点缓存，key 为子模块名
+	childBlocks map[string][]*Block
 	// childOutputs 子模块实例的 output 求值结果，格式为 childOutputs["network"]["subnet_id"]
 	childOutputs map[string]map[string]*evalValue
 	hasCount     bool
@@ -89,6 +132,17 @@ func (ctx *moduleEvalCtx) withInstanceVar(inst instanceDesc) *moduleEvalCtx {
 	cp.hasEach = inst.isForEach
 	cp.eachKey = inst.eachKey
 	cp.eachVal = inst.eachVal
+	return &cp
+}
+
+// withoutInstanceVar 清除当前上下文上的 count / for_each 实例变量，避免按需展开同级子模块时串用实例上下文。
+func (ctx *moduleEvalCtx) withoutInstanceVar() *moduleEvalCtx {
+	cp := *ctx
+	cp.hasCount = false
+	cp.countIndex = 0
+	cp.hasEach = false
+	cp.eachKey = ""
+	cp.eachVal = cty.NilVal
 	return &cp
 }
 
@@ -162,12 +216,14 @@ func (e *expander) findModuleFiles(sourcePath string) (string, map[string][]byte
 
 // expandModule 递归展开单个模块实例（根模块或子模块实例）：
 //  1. 检查嵌套层数是否超过 MaxModuleDepth
-//  2. 绑定当前模块的 variable 和 provider
+//  2. 绑定当前模块的 variable，登记本模块声明的 provider（先读取实例 ID 和 alias，配置内容留到后面解析）
 //  3. 展开当前模块内 import / data / resource 的实例，并把实例下标登记好（方便后面校验引用和展开 [*]）
-//  4. 按依赖顺序递归展开子模块 module 块，拿到子模块的 Block 列表和 output 结果
-//  5. 计算当前模块的 locals，把 import / data / resource 拆解成 Block，最后算出当前模块的 output 返回给父模块
+//  4. 递归展开所有子模块 module 块（若子模块引用了其他同级子模块或父模块 provider，会先按需计算被依赖项），拿到子模块的 Block 列表和 output 结果
+//  5. 解析当前模块自身的 provider 配置与 locals
+//  6. 把 import / data / resource 拆解成 Block，最后算出当前模块的 output 返回给父模块
 func (e *expander) expandModule(sourcePath string, modulePrefix string, inputVars map[string]*evalValue,
-	inheritedProviders map[providerKey]string, depth int, callStack []string) ([]*Block, map[string]*evalValue, error) {
+	inheritedProviders map[providerKey]*providerDef, depth int, callStack []string) (
+	[]*Block, map[string]*evalValue, error) {
 
 	if depth > constant.MaxModuleDepth {
 		return nil, nil, fmt.Errorf("module recursion depth %d exceeds maximum limit of %d", depth,
@@ -179,13 +235,18 @@ func (e *expander) expandModule(sourcePath string, modulePrefix string, inputVar
 	}
 
 	ctx := &moduleEvalCtx{
-		modulePrefix:   modulePrefix,
-		rawMod:         rawMod,
-		locals:         make(map[string]*evalValue),
-		visitingLocals: make(map[string]bool),
-		visitingNodes:  make(map[string]bool),
-		nodeInstances:  make(map[string][]instanceDesc),
-		childOutputs:   make(map[string]map[string]*evalValue),
+		modulePrefix:    modulePrefix,
+		exp:             e,
+		depth:           depth,
+		callStack:       callStack,
+		rawMod:          rawMod,
+		locals:          make(map[string]*evalValue),
+		visitingLocals:  make(map[string]bool),
+		visitingNodes:   make(map[string]bool),
+		visitingModules: make(map[string]bool),
+		nodeInstances:   make(map[string][]instanceDesc),
+		childBlocks:     make(map[string][]*Block),
+		childOutputs:    make(map[string]map[string]*evalValue),
 	}
 
 	ctx, err = resolveModuleVariables(inputVars, ctx)
@@ -193,7 +254,7 @@ func (e *expander) expandModule(sourcePath string, modulePrefix string, inputVar
 		return nil, nil, err
 	}
 
-	ctx, err = resolveModuleProviders(inheritedProviders, ctx)
+	ctx, err = preparseModuleProviders(inheritedProviders, ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -203,8 +264,12 @@ func (e *expander) expandModule(sourcePath string, modulePrefix string, inputVar
 		return nil, nil, err
 	}
 
-	childBlocks, ctx, err := e.expandChildModules(ctx, depth, callStack)
+	childBlocks, ctx, err := e.expandChildModules(ctx)
 	if err != nil {
+		return nil, nil, err
+	}
+
+	if err = resolveOwnProviders(ctx); err != nil {
 		return nil, nil, err
 	}
 
@@ -257,35 +322,72 @@ func resolveModuleVariables(inputVars map[string]*evalValue, ctx *moduleEvalCtx)
 	return ctx, nil
 }
 
-// resolveModuleProviders 合并从父模块继承过来的 provider 和当前模块自己声明的 provider 块，
-// 生成 (plugin, alias) 到 plugin_instance_id 的映射表。
-func resolveModuleProviders(inherited map[providerKey]string, ctx *moduleEvalCtx) (*moduleEvalCtx, error) {
+// preparseModuleProviders 合并从父模块继承过来的 providerDef
+// 并静态校验当前模块声明的 provider 元参数构造 providerDef（暂不拆解块体）。
+func preparseModuleProviders(inherited map[providerKey]*providerDef, ctx *moduleEvalCtx) (*moduleEvalCtx, error) {
 	providers := maps.Clone(inherited)
 	if providers == nil {
-		providers = make(map[providerKey]string)
+		providers = make(map[providerKey]*providerDef)
 	}
 	for _, p := range ctx.rawMod.providers {
 		plugin := p.Labels[0]
-		instVal, err := evalExpr(p.Body.Attributes["plugin_instance_id"].Expr, ctx)
-		if err != nil || instVal.isPending || instVal.ctyVal.Type() != cty.String {
-			return nil, fmt.Errorf("provider %q plugin_instance_id must be a static string", plugin)
+		instanceID, alias, err := parseProviderMetaAttrs(p, ctx)
+		if err != nil {
+			return nil, err
 		}
-		instanceID := instVal.ctyVal.AsString()
-		if instanceID == "" {
-			return nil, fmt.Errorf("provider %q plugin_instance_id cannot be empty", plugin)
+		def := &providerDef{
+			ownerCtx:         ctx,
+			rawBlk:           p,
+			pluginInstanceID: instanceID,
+			alias:            alias,
 		}
-		alias := ""
-		if aliasAttr, hasAlias := p.Body.Attributes["alias"]; hasAlias {
-			aliasVal, err := evalExpr(aliasAttr.Expr, ctx)
-			if err != nil || aliasVal.isPending || aliasVal.ctyVal.Type() != cty.String {
-				return nil, fmt.Errorf("provider %q alias must be a static string", plugin)
-			}
-			alias = aliasVal.ctyVal.AsString()
-		}
-		providers[providerKey{plugin: plugin, alias: alias}] = instanceID
+		providers[providerKey{plugin: plugin, alias: alias}] = def
 	}
 	ctx.providers = providers
 	return ctx, nil
+}
+
+// resolveOwnProviders 解析当前模块自己声明的所有 provider 块的配置与依赖。
+func resolveOwnProviders(ctx *moduleEvalCtx) error {
+	keys := maps.Keys(ctx.providers)
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].plugin != keys[j].plugin {
+			return keys[i].plugin < keys[j].plugin
+		}
+		return keys[i].alias < keys[j].alias
+	})
+	for _, pk := range keys {
+		def := ctx.providers[pk]
+		if def.ownerCtx != ctx {
+			continue
+		}
+		if _, err := getOrResolveProvider(def); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// parseProviderMetaAttrs 静态解析并校验 provider 块的 plugin_instance_id 与可选 alias 元参数。
+func parseProviderMetaAttrs(p *hclsyntax.Block, ctx *moduleEvalCtx) (string, string, error) {
+	plugin := p.Labels[0]
+	instVal, err := evalExpr(p.Body.Attributes["plugin_instance_id"].Expr, ctx)
+	if err != nil || instVal.isPending || instVal.ctyVal.Type() != cty.String {
+		return "", "", fmt.Errorf("provider %q plugin_instance_id must be a static string", plugin)
+	}
+	instanceID := instVal.ctyVal.AsString()
+	if instanceID == "" {
+		return "", "", fmt.Errorf("provider %q plugin_instance_id cannot be empty", plugin)
+	}
+	alias := ""
+	if aliasAttr, hasAlias := p.Body.Attributes["alias"]; hasAlias {
+		aliasVal, err := evalExpr(aliasAttr.Expr, ctx)
+		if err != nil || aliasVal.isPending || aliasVal.ctyVal.Type() != cty.String {
+			return "", "", fmt.Errorf("provider %q alias must be a static string", plugin)
+		}
+		alias = aliasVal.ctyVal.AsString()
+	}
+	return instanceID, alias, nil
 }
 
 // expandModuleNodeInstances 算出当前模块里 import、data、resource 各自有哪些实例存入 ctx.nodeInstances。
@@ -354,25 +456,63 @@ func findRawNodeBlock(rawMod *rawModule, baseKey string) *hclsyntax.Block {
 	return nil
 }
 
-// expandChildModules 先把同级 module 块按依赖顺序排好，再依次展开每个子模块。
-// 比如 module "app" 的入参引用了 module.network.subnet_id，就必须先展开 module "network" 拿到它的 output，再展开 module "app"。
-func (e *expander) expandChildModules(ctx *moduleEvalCtx, depth int, callStack []string) (
-	[]*Block, *moduleEvalCtx, error) {
-
-	orderedCalls, err := sortModuleCallsTopologically(ctx.rawMod.modules)
-	if err != nil {
-		return nil, nil, err
-	}
+// expandChildModules 遍历并展开当前模块下的所有子模块调用块（期间已被懒触发展开过的子模块直接命中缓存跳过）。
+func (e *expander) expandChildModules(ctx *moduleEvalCtx) ([]*Block, *moduleEvalCtx, error) {
+	seen := make(map[string]bool, len(ctx.rawMod.modules))
 	var allChildBlocks []*Block
-	for _, mc := range orderedCalls {
-		var blocks []*Block
-		blocks, ctx, err = e.expandOneModuleCall(mc, ctx, depth, callStack)
-		if err != nil {
+	for _, mc := range ctx.rawMod.modules {
+		modName := mc.Labels[0]
+		if seen[modName] {
+			continue
+		}
+		seen[modName] = true
+		if err := getOrExpandChildModule(modName, ctx); err != nil {
 			return nil, nil, err
 		}
-		allChildBlocks = append(allChildBlocks, blocks...)
+		allChildBlocks = append(allChildBlocks, ctx.childBlocks[modName]...)
 	}
 	return allChildBlocks, ctx, nil
+}
+
+// getOrExpandChildModule 按需展开并缓存子模块，同时用 visitingModules 检查子模块之间有没有循环引用。
+// 比如 module "app" 引用了 module.tke.endpoint，哪怕 app 写在 tke 前面，算到这儿也会先把 tke 展开算出 output。
+func getOrExpandChildModule(modName string, ctx *moduleEvalCtx) error {
+	if ctx == nil || ctx.exp == nil || ctx.rawMod == nil {
+		return nil
+	}
+	if _, done := ctx.childBlocks[modName]; done {
+		return nil
+	}
+	mc := findRawModuleCall(ctx.rawMod, modName)
+	if mc == nil {
+		return nil
+	}
+	if ctx.visitingModules[modName] {
+		return fmt.Errorf("cycle detected between module calls involving \"module.%s\"", modName)
+	}
+	ctx.visitingModules[modName] = true
+	// 调用方可能正处在某个多实例块里（如算 app[0] 入参），清掉 count.index / each.key 避免传串给目标子模块
+	baseCtx := ctx.withoutInstanceVar()
+	blocks, _, err := baseCtx.exp.expandOneModuleCall(mc, baseCtx, baseCtx.depth, baseCtx.callStack)
+	delete(ctx.visitingModules, modName)
+	if err != nil {
+		return err
+	}
+	ctx.childBlocks[modName] = blocks
+	return nil
+}
+
+// findRawModuleCall 按子模块名在当前模块中查找对应的 module "<modName>" {} 语法块。
+func findRawModuleCall(rawMod *rawModule, modName string) *hclsyntax.Block {
+	if rawMod == nil {
+		return nil
+	}
+	for _, mc := range rawMod.modules {
+		if mc.Labels[0] == modName {
+			return mc
+		}
+	}
+	return nil
 }
 
 // expandOneModuleCall 展开单个 module "<name>" {} 调用块（支持在 module 块上配置 count / for_each 和 providers）。
@@ -432,15 +572,15 @@ func (e *expander) expandOneModuleCall(mc *hclsyntax.Block, ctx *moduleEvalCtx, 
 }
 
 // buildChildModuleProviders 构造传给子模块的 provider 映射表：
-// 默认自动继承父模块里所有不带 alias 的默认 provider；如果 module 块里写了 providers = { tencentcloud = tencentcloud.prod }，
-// 就把父模块的 tencentcloud.prod 映射成子模块对应的 provider。
-func buildChildModuleProviders(body *hclsyntax.Body, parentProviders map[providerKey]string) (
-	map[providerKey]string, error) {
+// 默认自动继承父模块里所有不带 alias 的默认 providerDef；如果 module 块里写了 providers = { tencentcloud = tencentcloud.prod }，
+// 就把父模块的 tencentcloud.prod 映射成子模块对应的 providerDef（仅传递定义引用，不在此时触发拆解）。
+func buildChildModuleProviders(body *hclsyntax.Body, parentProviders map[providerKey]*providerDef) (
+	map[providerKey]*providerDef, error) {
 
-	childProvs := make(map[providerKey]string)
-	for pk, instID := range parentProviders {
+	childProvs := make(map[providerKey]*providerDef)
+	for pk, def := range parentProviders {
 		if pk.alias == "" {
-			childProvs[pk] = instID
+			childProvs[pk] = def
 		}
 	}
 	provAttr, ok := body.Attributes["providers"]
@@ -461,11 +601,11 @@ func buildChildModuleProviders(body *hclsyntax.Body, parentProviders map[provide
 		if err != nil {
 			return nil, err
 		}
-		instID, exists := parentProviders[providerKey{plugin: pPlugin, alias: pAlias}]
-		if !exists || instID == "" {
+		def, exists := parentProviders[providerKey{plugin: pPlugin, alias: pAlias}]
+		if !exists || def == nil || def.pluginInstanceID == "" {
 			return nil, fmt.Errorf("referenced provider \"%s.%s\" does not exist in parent module", pPlugin, pAlias)
 		}
-		childProvs[providerKey{plugin: cPlugin, alias: cAlias}] = instID
+		childProvs[providerKey{plugin: cPlugin, alias: cAlias}] = def
 	}
 	return childProvs, nil
 }
@@ -691,64 +831,4 @@ func extractForEachEntries(val cty.Value) (map[string]cty.Value, error) {
 		return res, nil
 	}
 	return nil, fmt.Errorf("for_each requires a map, object, or set of strings")
-}
-
-// sortModuleCallsTopologically 对同一个模块里的多个 module 调用块做拓扑排序，
-// 保证被依赖的子模块（比如 module.network）先展开，引用它 output 的子模块（比如 module.app）后展开。
-func sortModuleCallsTopologically(calls []*hclsyntax.Block) ([]*hclsyntax.Block, error) {
-	if len(calls) <= 1 {
-		return calls, nil
-	}
-	callMap := make(map[string]*hclsyntax.Block, len(calls))
-	depMap := make(map[string][]string, len(calls))
-	for _, mc := range calls {
-		modName := mc.Labels[0]
-		callMap[modName] = mc
-		depMap[modName] = extractSiblingModuleRefs(mc.Body)
-	}
-	// 0: 未访问, 1: 访问中（用来检测循环依赖）, 2: 已完成
-	color := make(map[string]int, len(calls))
-	var ordered []*hclsyntax.Block
-	var visit func(name string) error
-	visit = func(name string) error {
-		if color[name] == 2 {
-			return nil
-		}
-		if color[name] == 1 {
-			return fmt.Errorf("cycle detected between module calls involving \"module.%s\"", name)
-		}
-		color[name] = 1
-		for _, dep := range depMap[name] {
-			if _, exists := callMap[dep]; exists {
-				if err := visit(dep); err != nil {
-					return err
-				}
-			}
-		}
-		color[name] = 2
-		ordered = append(ordered, callMap[name])
-		return nil
-	}
-	for _, mc := range calls {
-		if err := visit(mc.Labels[0]); err != nil {
-			return nil, err
-		}
-	}
-	return ordered, nil
-}
-
-// extractSiblingModuleRefs 扫描 module 块属性里引用的其他同级模块名（即 module.<模块名>.*）。
-func extractSiblingModuleRefs(body *hclsyntax.Body) []string {
-	var refs []string
-	for _, attr := range body.Attributes {
-		for _, trav := range attr.Expr.Variables() {
-			if len(trav) >= 2 && trav.RootName() == "module" {
-				// TraverseAttr 对应 module.<模块名> 里的第二段 .<模块名>
-				if step, ok := trav[1].(hcl.TraverseAttr); ok {
-					refs = append(refs, step.Name)
-				}
-			}
-		}
-	}
-	return dedupAndSortStrings(refs)
 }
