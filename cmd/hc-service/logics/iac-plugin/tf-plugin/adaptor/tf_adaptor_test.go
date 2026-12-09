@@ -30,7 +30,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"hcm/cmd/hc-service/logics/iac-plugin/tf-plugin/pool"
 	"hcm/cmd/hc-service/logics/tfruntime/codec"
@@ -38,7 +37,6 @@ import (
 	"hcm/cmd/hc-service/types"
 	coreplugin "hcm/pkg/api/core/plugin"
 	proto "hcm/pkg/api/hc-service/iac-plugin"
-	"hcm/pkg/criteria/constant"
 	"hcm/pkg/criteria/enumor"
 	"hcm/pkg/criteria/errf"
 	"hcm/pkg/kit"
@@ -549,7 +547,7 @@ func TestTFPluginAdaptor_ImportReadDataValidateRefreshAndErrors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, imp404.State)
 	require.Len(t, imp404.Diagnostics, 1)
-	assert.Equal(t, constant.TFPluginDiagImportNonExistent, imp404.Diagnostics[0].Message)
+	assert.Equal(t, "cannot import non-existent remote object", imp404.Diagnostics[0].Message)
 
 	// 2. ReadData：前置校验拦截、空状态封装诊断、残留 codec.Unknown 清理并封装诊断
 	mpDS := &mockProvider{
@@ -576,7 +574,7 @@ func TestTFPluginAdaptor_ImportReadDataValidateRefreshAndErrors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, dsNull.State)
 	require.Len(t, dsNull.Diagnostics, 1)
-	assert.Equal(t, constant.TFPluginDiagNullDataSourceState, dsNull.Diagnostics[0].Message)
+	assert.Equal(t, "provider produced a null state for data source", dsNull.Diagnostics[0].Message)
 
 	dsUnk, err := adpDS.ReadData(kt, &proto.ReadDataReq{
 		CommonInstanceReq: commonRes,
@@ -585,13 +583,13 @@ func TestTFPluginAdaptor_ImportReadDataValidateRefreshAndErrors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, dsUnk.State["id"])
 	require.Len(t, dsUnk.Diagnostics, 1)
-	assert.Equal(t, constant.TFPluginDiagStateNotWhollyKnown, dsUnk.Diagnostics[0].Message)
+	assert.Equal(t, "provider produced a state value that is not wholly known", dsUnk.Diagnostics[0].Message)
 
 	// 3. Validate 按 config_type 分流：同名 tencentcloud_zone 分别触发 Resource 与 DataSource 校验
 	beforeDataCalls := mpDS.validateDataCalls.Load()
 	_, err = adpDS.Validate(kt, &proto.ValidateReq{
 		CommonInstanceReq: commonRes,
-		ConfigType:        proto.ConfigTypeResource,
+		ConfigType:        enumor.IaCPluginConfigTypeResource,
 		Config:            map[string]any{"instance_name": "vm"},
 	})
 	require.NoError(t, err)
@@ -600,7 +598,7 @@ func TestTFPluginAdaptor_ImportReadDataValidateRefreshAndErrors(t *testing.T) {
 
 	_, err = adpDS.Validate(kt, &proto.ValidateReq{
 		CommonInstanceReq: commonRes,
-		ConfigType:        proto.ConfigTypeDataSource,
+		ConfigType:        enumor.IaCPluginConfigTypeDataSource,
 		Config:            map[string]any{"zone": "ap-gz"},
 	})
 	require.NoError(t, err)
@@ -646,9 +644,7 @@ func TestTFPluginAdaptor_NewAdaptorPoolClosedAndSecretRedaction(t *testing.T) {
 		PluginVersion: "1.81.5",
 		ExecPath:      "/nonexistent/terraform-provider-tencentcloud",
 		Config: pool.PoolConfig{
-			MaxProcesses:   2,
-			MaxQueueLength: 4,
-			MaxQueueWait:   50 * time.Millisecond,
+			MaxProcesses: 2,
 		},
 	})
 	require.NoError(t, err)
@@ -736,7 +732,7 @@ func TestTFPluginAdaptor_50GoroutinesConcurrentAllEndpoints(t *testing.T) {
 
 			_, err = adp.Validate(kt, &proto.ValidateReq{
 				CommonInstanceReq: commonRes,
-				ConfigType:        proto.ConfigTypeResource,
+				ConfigType:        enumor.IaCPluginConfigTypeResource,
 				Config:            map[string]any{"instance_name": "vm-ok"},
 			})
 			assert.NoError(t, err)
@@ -828,4 +824,24 @@ func TestTFPluginAdaptor_BigFloatNormalizationAndDriftEquality(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, enumor.IaCPluginTaskStatusFailed, failedNoDrift.Status)
 	assert.Nil(t, failedNoDrift.State)
+}
+
+func TestConvertDiagnostics_IgnoresInvalidSeverity(t *testing.T) {
+	diags := convertDiagnostics([]*tfplugin5.Diagnostic{
+		nil,
+		{Severity: tfplugin5.Diagnostic_INVALID, Summary: "invalid severity"},
+		{Severity: tfplugin5.Diagnostic_Severity(99), Summary: "unknown severity"},
+		{Severity: tfplugin5.Diagnostic_WARNING, Summary: "deprecated field", Detail: "use new_field"},
+		{Severity: tfplugin5.Diagnostic_ERROR, Summary: "missing required arg"},
+	})
+	require.Len(t, diags, 2)
+	assert.Equal(t, tfjson.DiagnosticSeverityWarning, diags[0].Severity)
+	assert.Equal(t, "deprecated field: use new_field", diags[0].Message)
+	assert.Equal(t, tfjson.DiagnosticSeverityError, diags[1].Severity)
+	assert.Equal(t, "missing required arg", diags[1].Message)
+
+	onlyInvalid := convertDiagnostics([]*tfplugin5.Diagnostic{
+		{Severity: tfplugin5.Diagnostic_INVALID, Summary: "invalid only"},
+	})
+	assert.Nil(t, onlyInvalid)
 }

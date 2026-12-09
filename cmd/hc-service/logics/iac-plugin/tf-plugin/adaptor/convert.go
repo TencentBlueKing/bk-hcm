@@ -64,6 +64,7 @@ func encodePrivate(raw []byte) *string {
 }
 
 // convertDiagnostics 将底层 tfplugin5 gRPC 返回的 protobuf 诊断列表转换为北向统一的 coreplugin.Diagnostic 列表。
+// 仅保留 Diagnostic_ERROR 与 Diagnostic_WARNING，忽略 Diagnostic_INVALID 及未识别级别，避免与底层执行器判定口径不一致。
 func convertDiagnostics(executorDiags []*tfplugin5.Diagnostic) []coreplugin.Diagnostic {
 	if len(executorDiags) == 0 {
 		return nil
@@ -73,14 +74,14 @@ func convertDiagnostics(executorDiags []*tfplugin5.Diagnostic) []coreplugin.Diag
 		if d == nil {
 			continue
 		}
-		severity := tfjson.DiagnosticSeverityError
+		var severity tfjson.DiagnosticSeverity
 		switch d.GetSeverity() {
 		case tfplugin5.Diagnostic_WARNING:
 			severity = tfjson.DiagnosticSeverityWarning
 		case tfplugin5.Diagnostic_ERROR:
 			severity = tfjson.DiagnosticSeverityError
 		default:
-			severity = tfjson.DiagnosticSeverityError
+			continue
 		}
 
 		summary := d.GetSummary()
@@ -101,6 +102,9 @@ func convertDiagnostics(executorDiags []*tfplugin5.Diagnostic) []coreplugin.Diag
 			Path:    convertAttributePathSteps(d.GetAttribute()),
 			Message: msg,
 		})
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -206,18 +210,18 @@ func convertReplacePaths(paths []*tfplugin5.AttributePath) []string {
 	return out
 }
 
-// nullifyUnknowns 递归遍历状态树（map[string]any 与 []any），将底层解码出的 codec.Unknown 哨兵值置为 nil，
-// 同时将 *big.Float 归一化为标准 JSON 数值类型（int64、uint64 或 float64），并返回原状态树中是否包含 codec.Unknown。
-func nullifyUnknowns(state map[string]any) (map[string]any, bool) {
+// normalizeState 递归遍历状态树（map[string]any 与 []any），将底层解码出的 *big.Float 归一化为标准 JSON 数值类型
+// （int64、uint64 或 float64），并将 codec.Unknown 哨兵值置为 nil，同时返回原状态树中是否包含 codec.Unknown。
+func normalizeState(state map[string]any) (map[string]any, bool) {
 	if state == nil {
 		return nil, false
 	}
-	cleaned, hadUnknown := nullifyUnknownValue(state)
+	cleaned, hadUnknown := normalizeStateValue(state)
 	cleanedMap, _ := cleaned.(map[string]any)
 	return cleanedMap, hadUnknown
 }
 
-func nullifyUnknownValue(val any) (any, bool) {
+func normalizeStateValue(val any) (any, bool) {
 	if val == codec.Unknown {
 		return nil, true
 	}
@@ -231,7 +235,7 @@ func nullifyUnknownValue(val any) (any, bool) {
 		out := make(map[string]any, len(typed))
 		anyUnknown := false
 		for k, v := range typed {
-			cleanedChild, childUnknown := nullifyUnknownValue(v)
+			cleanedChild, childUnknown := normalizeStateValue(v)
 			if childUnknown {
 				anyUnknown = true
 			}
@@ -245,7 +249,7 @@ func nullifyUnknownValue(val any) (any, bool) {
 		out := make([]any, len(typed))
 		anyUnknown := false
 		for i, elem := range typed {
-			cleanedElem, elemUnknown := nullifyUnknownValue(elem)
+			cleanedElem, elemUnknown := normalizeStateValue(elem)
 			if elemUnknown {
 				anyUnknown = true
 			}

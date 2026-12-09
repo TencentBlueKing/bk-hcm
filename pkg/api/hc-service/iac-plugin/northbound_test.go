@@ -25,6 +25,7 @@ import (
 	"strings"
 	"testing"
 
+	"hcm/pkg/criteria/enumor"
 	cvt "hcm/pkg/tools/converter"
 
 	"github.com/stretchr/testify/assert"
@@ -220,7 +221,7 @@ func TestRemainingRuntimeReqs_Validate(t *testing.T) {
 			fn: func() error {
 				return (&ValidateReq{
 					CommonInstanceReq: c,
-					ConfigType:        ConfigTypeResource,
+					ConfigType:        enumor.IaCPluginConfigTypeResource,
 					Config:            map[string]any{},
 				}).Validate()
 			},
@@ -231,7 +232,7 @@ func TestRemainingRuntimeReqs_Validate(t *testing.T) {
 			fn: func() error {
 				return (&ValidateReq{
 					CommonInstanceReq: c,
-					ConfigType:        ConfigTypeDataSource,
+					ConfigType:        enumor.IaCPluginConfigTypeDataSource,
 					Config:            map[string]any{},
 				}).Validate()
 			},
@@ -258,7 +259,7 @@ func TestRemainingRuntimeReqs_Validate(t *testing.T) {
 		{
 			name: "nil config in validate",
 			fn: func() error {
-				return (&ValidateReq{CommonInstanceReq: c, ConfigType: ConfigTypeResource}).Validate()
+				return (&ValidateReq{CommonInstanceReq: c, ConfigType: enumor.IaCPluginConfigTypeResource}).Validate()
 			},
 			wantErr: true,
 		},

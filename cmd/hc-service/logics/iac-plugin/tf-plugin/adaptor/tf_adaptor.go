@@ -29,7 +29,6 @@ import (
 	"hcm/cmd/hc-service/types"
 	coreplugin "hcm/pkg/api/core/plugin"
 	proto "hcm/pkg/api/hc-service/iac-plugin"
-	"hcm/pkg/criteria/constant"
 	"hcm/pkg/criteria/enumor"
 	"hcm/pkg/criteria/errf"
 	"hcm/pkg/kit"
@@ -323,7 +322,7 @@ func (a *TFPluginAdaptor) applyPlannedChange(kt *kit.Kit, req *proto.ExecuteReq,
 		return a.buildFailedExecuteResult(prep, applyState, applyPrivate, executorDiags), nil
 	}
 
-	cleanedState, _ := nullifyUnknowns(applyState)
+	cleanedState, _ := normalizeState(applyState)
 	return buildSucceededExecuteResult(cleanedState, encodePrivate(applyPrivate), executorDiags), nil
 }
 
@@ -350,10 +349,10 @@ func (a *TFPluginAdaptor) buildFailedExecuteResult(prep *changeContext, applySta
 	var latestPrivate []byte
 	switch {
 	case applyState != nil:
-		latestState, _ = nullifyUnknowns(applyState)
+		latestState, _ = normalizeState(applyState)
 		latestPrivate = applyPrivate
 	case prep.drifted && prep.currentState != nil:
-		latestState, _ = nullifyUnknowns(prep.currentState)
+		latestState, _ = normalizeState(prep.currentState)
 		latestPrivate = prep.currentPrivate
 	default:
 		latestState = nil
@@ -402,7 +401,7 @@ func (a *TFPluginAdaptor) Plan(kt *kit.Kit, req *proto.PlanReq) (*proto.PlanResu
 
 	var plannedState map[string]any
 	if req.Config != nil {
-		plannedState, _ = nullifyUnknowns(planResp.PlannedState)
+		plannedState, _ = normalizeState(planResp.PlannedState)
 	}
 	return &proto.PlanResult{
 		State:        plannedState,
@@ -437,7 +436,7 @@ func (a *TFPluginAdaptor) Import(kt *kit.Kit, req *proto.ImportReq) (*proto.Stat
 		}, nil
 	}
 	if imported == nil {
-		return buildStateDiagnosticError(executorDiags, constant.TFPluginDiagNoImportedResource), nil
+		return buildStateDiagnosticError(executorDiags, "provider returned no imported resource"), nil
 	}
 
 	return a.readImportedResource(kt, req.TypeName, imported, executorDiags)
@@ -485,7 +484,7 @@ func (a *TFPluginAdaptor) readImportedResource(kt *kit.Kit, fallbackType string,
 		}, nil
 	}
 	if readResp == nil || readResp.NewState == nil {
-		return buildStateDiagnosticError(executorDiags, constant.TFPluginDiagImportNonExistent), nil
+		return buildStateDiagnosticError(executorDiags, "cannot import non-existent remote object"), nil
 	}
 
 	return buildStateResult(readResp.NewState, readResp.Private, executorDiags), nil
@@ -510,7 +509,7 @@ func buildStateResult(rawState map[string]any, rawPrivate []byte,
 			Diagnostics: convertDiagnostics(executorDiags),
 		}
 	}
-	cleanedState, _ := nullifyUnknowns(rawState)
+	cleanedState, _ := normalizeState(rawState)
 	return &proto.StateResult{
 		State:       cleanedState,
 		Private:     encodePrivate(rawPrivate),
@@ -573,17 +572,17 @@ func (a *TFPluginAdaptor) readValidatedDataSource(kt *kit.Kit, req *proto.ReadDa
 	}
 	if readResp == nil || readResp.State == nil {
 		diags := append(convertDiagnostics(executorDiags),
-			newErrorDiagnostic(constant.TFPluginDiagNullDataSourceState, ""))
+			newErrorDiagnostic("provider produced a null state for data source", ""))
 		return &proto.ReadDataResult{
 			State:       nil,
 			Diagnostics: diags,
 		}, nil
 	}
 
-	cleanedState, hadUnknown := nullifyUnknowns(readResp.State)
+	cleanedState, hadUnknown := normalizeState(readResp.State)
 	diags := convertDiagnostics(executorDiags)
 	if hadUnknown {
-		diags = append(diags, newErrorDiagnostic(constant.TFPluginDiagStateNotWhollyKnown, ""))
+		diags = append(diags, newErrorDiagnostic("provider produced a state value that is not wholly known", ""))
 	}
 	return &proto.ReadDataResult{
 		State:       cleanedState,
@@ -602,9 +601,9 @@ func (a *TFPluginAdaptor) Validate(kt *kit.Kit, req *proto.ValidateReq) (*proto.
 		err  error
 	)
 	switch req.ConfigType {
-	case proto.ConfigTypeResource:
+	case enumor.IaCPluginConfigTypeResource:
 		resp, err = a.lease.ValidateResourceTypeConfig(kt.Ctx, req.TypeName, req.Config)
-	case proto.ConfigTypeDataSource:
+	case enumor.IaCPluginConfigTypeDataSource:
 		resp, err = a.lease.ValidateDataSourceConfig(kt.Ctx, req.TypeName, req.Config)
 	default:
 		return nil, errf.Newf(errf.InvalidParameter, "unsupported config_type %q", req.ConfigType)

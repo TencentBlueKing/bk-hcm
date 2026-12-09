@@ -358,7 +358,7 @@ func TestRouter_ResolveAndDispatch_PositiveAndOwnershipGate(t *testing.T) {
 
 	_, err = r.Validate(kt, &proto.ValidateReq{
 		CommonInstanceReq: commonHost,
-		ConfigType:        proto.ConfigTypeResource,
+		ConfigType:        enumor.IaCPluginConfigTypeResource,
 		Config:            map[string]any{},
 	})
 	assert.NoError(t, err)
@@ -470,6 +470,12 @@ func TestRouter_GetSchemaZeroSouthboundAndHealth(t *testing.T) {
 
 	// Health negative when southbound fails -> Aborted (2000006)
 	sbCli.healthErr = errors.New("gateway 503")
+	_, err = r.Health(kt, &proto.HealthReq{Plugin: "bkcmdb"})
+	assert.Equal(t, errf.Aborted, errf.Error(err).Code)
+
+	// Health negative when HTTP plugin is disabled -> Aborted (2000006)
+	sbCli.healthErr = nil
+	store.plugins["bkcmdb"][1].State = enumor.IaCPluginStateDisabled
 	_, err = r.Health(kt, &proto.HealthReq{Plugin: "bkcmdb"})
 	assert.Equal(t, errf.Aborted, errf.Error(err).Code)
 }
@@ -840,14 +846,14 @@ func TestRouter_TFProviderLocalVersionLockHealthAndGates(t *testing.T) {
 	// 3. Validate 按 config_type 精确门控：资源传 data 或数据源传 resource 均拦截
 	_, err = r.Validate(kt, &proto.ValidateReq{
 		CommonInstanceReq: commonRes,
-		ConfigType:        proto.ConfigTypeDataSource,
+		ConfigType:        enumor.IaCPluginConfigTypeDataSource,
 		Config:            map[string]any{},
 	})
 	assert.Equal(t, errf.InvalidParameter, errf.Error(err).Code)
 
 	_, err = r.Validate(kt, &proto.ValidateReq{
 		CommonInstanceReq: commonDS,
-		ConfigType:        proto.ConfigTypeResource,
+		ConfigType:        enumor.IaCPluginConfigTypeResource,
 		Config:            map[string]any{},
 	})
 	assert.Equal(t, errf.InvalidParameter, errf.Error(err).Code)
@@ -868,7 +874,7 @@ func TestRouter_TFProviderLocalVersionLockHealthAndGates(t *testing.T) {
 	_, err = r.Plan(kt, &proto.PlanReq{CommonInstanceReq: commonRes, Config: map[string]any{"a": 1}})
 	require.NoError(t, err)
 	_, err = r.Validate(kt, &proto.ValidateReq{
-		CommonInstanceReq: commonRes, ConfigType: proto.ConfigTypeResource, Config: map[string]any{"a": 1},
+		CommonInstanceReq: commonRes, ConfigType: enumor.IaCPluginConfigTypeResource, Config: map[string]any{"a": 1},
 	})
 	require.NoError(t, err)
 	_, err = r.Import(kt, &proto.ImportReq{CommonInstanceReq: commonRes, ImportID: "imp-1"})
@@ -926,7 +932,7 @@ func TestRouter_TFProviderSecretRedactionAnd50GoroutinesConcurrent(t *testing.T)
 			_, err = r.Plan(kt, &proto.PlanReq{CommonInstanceReq: commonRes, Config: map[string]any{"a": 1}})
 			assert.NoError(t, err)
 			_, err = r.Validate(kt, &proto.ValidateReq{
-				CommonInstanceReq: commonRes, ConfigType: proto.ConfigTypeResource, Config: map[string]any{"a": 1},
+				CommonInstanceReq: commonRes, ConfigType: enumor.IaCPluginConfigTypeResource, Config: map[string]any{"a": 1},
 			})
 			assert.NoError(t, err)
 			_, err = r.Import(kt, &proto.ImportReq{CommonInstanceReq: commonRes, ImportID: "imp-1"})

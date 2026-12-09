@@ -45,14 +45,14 @@ type Service struct {
 	instanceMgr  *plugininst.PluginInstanceManager
 	httpPlugin   *httpplugin.Service
 	poolRegistry *pool.PluginRegistry
-	// plugins 启动时扫描到的本副本 tf 插件（以插件名为 key），之后只读。
-	plugins map[string]discovery.PluginEntry
+	// tfPlugins 启动时扫描到的本副本 tf 插件（以插件名为 key），之后只读。
+	tfPlugins map[string]discovery.PluginEntry
 }
 
 // New creates a northbound Router Service instance.
 func New(dataCli *dataservice.Client, schemaMgr *pluginschema.SchemaManager,
 	httpPlugin *httpplugin.Service, poolRegistry *pool.PluginRegistry,
-	plugins map[string]discovery.PluginEntry) (*Service, error) {
+	tfPlugins map[string]discovery.PluginEntry) (*Service, error) {
 
 	instanceMgr, err := plugininst.NewPluginInstanceManager(dataCli, schemaMgr)
 	if err != nil {
@@ -65,7 +65,7 @@ func New(dataCli *dataservice.Client, schemaMgr *pluginschema.SchemaManager,
 		instanceMgr:  instanceMgr,
 		httpPlugin:   httpPlugin,
 		poolRegistry: poolRegistry,
-		plugins:      plugins,
+		tfPlugins:    tfPlugins,
 	}, nil
 }
 
@@ -100,7 +100,7 @@ func (s *Service) ResolveValidate(kt *kit.Kit, req *proto.ValidateReq) (*RouteCo
 }
 
 func (s *Service) resolveWithConfigType(kt *kit.Kit, commonReq proto.CommonInstanceReq,
-	op enumor.IaCPluginOperationType, configType string) (*RouteContext, error) {
+	op enumor.IaCPluginOperationType, configType enumor.IaCPluginConfigType) (*RouteContext, error) {
 
 	targetPlugin, err := s.getEnabledTargetPlugin(kt, commonReq.Plugin)
 	if err != nil {
@@ -154,7 +154,7 @@ func (s *Service) resolveWithConfigType(kt *kit.Kit, commonReq proto.CommonInsta
 }
 
 // getTargetPlugin 解析目标插件版本记录：
-//   - 若为本地 tf_provider 插件（命中本副本 plugins 或数据库记录为 tf_provider），严格按本副本 PluginVersion 匹配记录，
+//   - 若为本地 tf_provider 插件（命中本副本 tfPlugins 或数据库记录为 tf_provider），严格按本副本 PluginVersion 匹配记录，
 //     防止滚动升级新旧副本并存期间用新版本 Schema 操作旧版本二进制；
 //   - 若为三方 http 插件，选取最高版本记录。
 func (s *Service) getTargetPlugin(kt *kit.Kit, pluginName string) (*coreplugin.IaCPlugin, error) {
@@ -188,15 +188,12 @@ func (s *Service) getTargetPlugin(kt *kit.Kit, pluginName string) (*coreplugin.I
 	return latest, nil
 }
 
-// getLocalPlugin 按本副本扫描到的插件版本，从 records 中取出本地 tf_provider 记录。
-// 本副本 plugins 命中，或 records 中存在 tf_provider 协议，都按本地插件锁定版本：
-// 数据库记录为 tf_provider 但本副本没有对应二进制时返回 Aborted；
-// 本副本版本在 records 中不存在时返回 RecordNotFound。
-// 两者都不满足时返回 nil, false, nil，调用方按三方插件选取最高版本。
+// getLocalPlugin 按本副本 tfPlugins 的版本从 records 中匹配本地 tf_provider 记录；
+// 若非本地插件则返回 nil, false, nil。
 func (s *Service) getLocalPlugin(pluginName string, records []coreplugin.IaCPlugin) (
 	*coreplugin.IaCPlugin, bool, error) {
 
-	entry, isLocal := s.plugins[pluginName]
+	entry, isLocal := s.tfPlugins[pluginName]
 	if isLocal {
 		for i := range records {
 			if records[i].PluginVersion == entry.PluginVersion {
@@ -229,7 +226,7 @@ func (s *Service) getEnabledTargetPlugin(kt *kit.Kit, pluginName string) (*corep
 }
 
 func validateSchemaTypeAndCapability(schema *coreplugin.PluginSchema, pluginName, version, typeName string,
-	op enumor.IaCPluginOperationType, configType string) error {
+	op enumor.IaCPluginOperationType, configType enumor.IaCPluginConfigType) error {
 
 	if schema == nil {
 		return errf.Newf(errf.RecordNotFound, "plugin schema for %s@%s is nil", pluginName, version)
@@ -247,7 +244,7 @@ func validateSchemaTypeAndCapability(schema *coreplugin.PluginSchema, pluginName
 }
 
 func checkTypeInSchema(schema *coreplugin.PluginSchema, pluginName, version, typeName string,
-	op enumor.IaCPluginOperationType, configType string) error {
+	op enumor.IaCPluginOperationType, configType enumor.IaCPluginConfigType) error {
 
 	inRes := schema.ResourceSchemas != nil && schema.ResourceSchemas[typeName] != nil
 	inDS := schema.DataSourceSchemas != nil && schema.DataSourceSchemas[typeName] != nil
@@ -260,12 +257,12 @@ func checkTypeInSchema(schema *coreplugin.PluginSchema, pluginName, version, typ
 		}
 	case enumor.IaCPluginOperationValidate:
 		switch configType {
-		case proto.ConfigTypeResource:
+		case enumor.IaCPluginConfigTypeResource:
 			if !inRes {
 				return errf.Newf(errf.InvalidParameter, "resource type_name %s not found in plugin %s@%s schema",
 					typeName, pluginName, version)
 			}
-		case proto.ConfigTypeDataSource:
+		case enumor.IaCPluginConfigTypeDataSource:
 			if !inDS {
 				return errf.Newf(errf.InvalidParameter, "data source type_name %s not found in plugin %s@%s schema",
 					typeName, pluginName, version)
@@ -348,7 +345,7 @@ func (s *Service) GetSchema(kt *kit.Kit, req *proto.GetSchemaReq) (*coreplugin.P
 
 // Health probes the plugin's southbound health endpoint and returns plugin_version.
 func (s *Service) Health(kt *kit.Kit, req *proto.HealthReq) (*proto.HealthResult, error) {
-	target, err := s.getTargetPlugin(kt, req.Plugin)
+	target, err := s.getEnabledTargetPlugin(kt, req.Plugin)
 	if err != nil {
 		return nil, err
 	}
@@ -357,10 +354,6 @@ func (s *Service) Health(kt *kit.Kit, req *proto.HealthReq) (*proto.HealthResult
 	case enumor.IaCPluginProtocolHTTP:
 		return s.httpPlugin.Health(kt, target)
 	case enumor.IaCPluginProtocolTFProvider:
-		if target.State != enumor.IaCPluginStateEnabled {
-			return nil, errf.Newf(errf.Aborted, "iac plugin %s@%s is not enabled, current state: %s",
-				req.Plugin, target.PluginVersion, target.State)
-		}
 		return &proto.HealthResult{PluginVersion: target.PluginVersion}, nil
 	default:
 		return nil, errf.Newf(errf.Aborted, "unsupported iac plugin protocol: %s", target.Protocol)

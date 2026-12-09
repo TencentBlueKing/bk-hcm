@@ -739,7 +739,7 @@ func TestExecutor_FailedApplyPreservesRefreshedStateAndAllEndpoints(t *testing.T
 
 	valRes, err := exec.Validate(kt, routeCtx.Plugin, routeCtx.Properties, &proto.ValidateReq{
 		CommonInstanceReq: commonReq,
-		ConfigType:        proto.ConfigTypeResource,
+		ConfigType:        enumor.IaCPluginConfigTypeResource,
 		Config:            map[string]any{},
 	})
 	assert.NoError(t, err)
@@ -948,7 +948,7 @@ func run50GoroutinesAllEndpoints(t *testing.T, exec *Service, routeCtx *testPlug
 			assert.NoError(t, err)
 			_, err = exec.Validate(kt, routeCtx.Plugin, routeCtx.Properties, &proto.ValidateReq{
 				CommonInstanceReq: commonRes,
-				ConfigType:        proto.ConfigTypeResource,
+				ConfigType:        enumor.IaCPluginConfigTypeResource,
 				Config:            map[string]any{"bk_biz_id": 213},
 			})
 			assert.NoError(t, err)

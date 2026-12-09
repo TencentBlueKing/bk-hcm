@@ -38,7 +38,7 @@ var (
 
 // BenchmarkTFPluginAdaptorExecute 基准测试在 Schema 命中与内存 Mock ProviderIF 条件下，
 // 单次 Execute 全链路（静态校验 + ValidateResourceTypeConfig + ReadResource + ComposeProposedState +
-// PlanResourceChange + ApplyResourceChange + nullifyUnknowns + Close）进程内编排耗时，校验 1,000 次 P99 < 5ms。
+// PlanResourceChange + ApplyResourceChange + normalizeState + Close）进程内编排耗时，校验 1,000 次 P99 < 5ms。
 func BenchmarkTFPluginAdaptorExecute(b *testing.B) {
 	mp := &mockProvider{}
 	schema := buildTestPluginSchema()
