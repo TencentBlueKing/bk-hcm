@@ -228,7 +228,7 @@ GET /api/v1/cloud/bizs/{bk_biz_id}/cvms/{id}
 | name     | string | 云服务器规格名称。               |
 | disk     | string | 该云服务器规格对应要求系统盘大小，0为不限制。 |
 | vcpus    | string | 该云服务器规格对应的CPU核数。        |
-| ram      | string | 该云服务器规格对应的内存大小，单位为MB。   |
+| ram      | string | 该云服务器规格对应的内存大小，单位为GB。   |
 
 #### HuaWeiMetadata
 
