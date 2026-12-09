@@ -52,6 +52,7 @@ import (
 
 	tfjson "github.com/hashicorp/terraform-json"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zclconf/go-cty/cty"
 )
 
@@ -329,7 +330,9 @@ func TestRouter_ResolveAndDispatch_PositiveAndOwnershipGate(t *testing.T) {
 	kt := kit.New()
 
 	// 1. Positive resolve & dispatch: picks latest enabled 1.2.0 and merges properties
-	routeCtx, err := r.Resolve(kt, "bkcmdb", "00000002", "bkcmdb_host", enumor.IaCPluginOperationValidate)
+	routeCtx, err := r.Resolve(kt, proto.CommonInstanceReq{
+		Plugin: "bkcmdb", PluginInstanceID: "00000002", TypeName: "bkcmdb_host",
+	}, enumor.IaCPluginOperationValidate)
 	assert.NoError(t, err)
 	assert.Equal(t, "1.2.0", routeCtx.Plugin.PluginVersion)
 	assert.Equal(t, map[string]any{"bk_paas_host": "https://paas.example.com", "token": "tok_123"}, routeCtx.Properties)
@@ -355,18 +358,24 @@ func TestRouter_ResolveAndDispatch_PositiveAndOwnershipGate(t *testing.T) {
 	assert.Equal(t, int32(1), atomic.LoadInt32(&sbCli.calls))
 
 	// 3. Instance not found -> RecordNotFound
-	_, err = r.Resolve(kt, "bkcmdb", "not-exist", "bkcmdb_host", enumor.IaCPluginOperationExecute)
+	_, err = r.Resolve(kt, proto.CommonInstanceReq{
+		Plugin: "bkcmdb", PluginInstanceID: "not-exist", TypeName: "bkcmdb_host",
+	}, enumor.IaCPluginOperationExecute)
 	assert.Equal(t, errf.RecordNotFound, errf.Error(err).Code)
 
 	// 4. Plugin not found -> RecordNotFound
-	_, err = r.Resolve(kt, "unknown_plugin", "00000002", "bkcmdb_host", enumor.IaCPluginOperationExecute)
+	_, err = r.Resolve(kt, proto.CommonInstanceReq{
+		Plugin: "unknown_plugin", PluginInstanceID: "00000002", TypeName: "bkcmdb_host",
+	}, enumor.IaCPluginOperationExecute)
 	assert.Equal(t, errf.RecordNotFound, errf.Error(err).Code)
 
 	// 5. Latest plugin not enabled -> Aborted
 	store.mu.Lock()
 	store.plugins["bkcmdb"][1].State = enumor.IaCPluginStateDisabled
 	store.mu.Unlock()
-	_, err = r.Resolve(kt, "bkcmdb", "00000002", "bkcmdb_host", enumor.IaCPluginOperationExecute)
+	_, err = r.Resolve(kt, proto.CommonInstanceReq{
+		Plugin: "bkcmdb", PluginInstanceID: "00000002", TypeName: "bkcmdb_host",
+	}, enumor.IaCPluginOperationExecute)
 	assert.Equal(t, errf.Aborted, errf.Error(err).Code)
 }
 
@@ -396,19 +405,27 @@ func TestRouter_SchemaTypeAndCapabilitiesGating(t *testing.T) {
 	assert.Equal(t, int32(2), atomic.LoadInt32(&sbCli.calls))
 
 	// Negative type_name not in schema
-	_, err = r.Resolve(kt, "bkcmdb", "00000002", "bkcmdb_unknown", enumor.IaCPluginOperationExecute)
+	_, err = r.Resolve(kt, proto.CommonInstanceReq{
+		Plugin: "bkcmdb", PluginInstanceID: "00000002", TypeName: "bkcmdb_unknown",
+	}, enumor.IaCPluginOperationExecute)
 	assert.Equal(t, errf.InvalidParameter, errf.Error(err).Code)
 
 	// Negative ReadData on resource type
-	_, err = r.Resolve(kt, "bkcmdb", "00000002", "bkcmdb_host", enumor.IaCPluginOperationReadData)
+	_, err = r.Resolve(kt, proto.CommonInstanceReq{
+		Plugin: "bkcmdb", PluginInstanceID: "00000002", TypeName: "bkcmdb_host",
+	}, enumor.IaCPluginOperationReadData)
 	assert.Equal(t, errf.InvalidParameter, errf.Error(err).Code)
 
 	// Negative Import when capability.import == false
-	_, err = r.Resolve(kt, "bkcmdb", "00000002", "bkcmdb_host", enumor.IaCPluginOperationImport)
+	_, err = r.Resolve(kt, proto.CommonInstanceReq{
+		Plugin: "bkcmdb", PluginInstanceID: "00000002", TypeName: "bkcmdb_host",
+	}, enumor.IaCPluginOperationImport)
 	assert.Equal(t, errf.Aborted, errf.Error(err).Code)
 
 	// Negative Stop when stop == true but async_apply == false
-	_, err = r.Resolve(kt, "bkcmdb", "00000002", "bkcmdb_host", enumor.IaCPluginOperationStop)
+	_, err = r.Resolve(kt, proto.CommonInstanceReq{
+		Plugin: "bkcmdb", PluginInstanceID: "00000002", TypeName: "bkcmdb_host",
+	}, enumor.IaCPluginOperationStop)
 	assert.Equal(t, errf.Aborted, errf.Error(err).Code)
 	assert.Equal(t, int32(2), atomic.LoadInt32(&sbCli.calls))
 }
@@ -444,4 +461,88 @@ func TestRouter_GetSchemaZeroSouthboundAndHealth(t *testing.T) {
 	sbCli.healthErr = errors.New("gateway 503")
 	_, err = r.Health(kt, &proto.HealthReq{Plugin: "bkcmdb"})
 	assert.Equal(t, errf.Aborted, errf.Error(err).Code)
+}
+
+func TestRouter_ResolveProviderConfig(t *testing.T) {
+	store := newMockDataStore()
+	cap := coreplugin.Capabilities{Apply: true, Plan: true}
+	store.plugins["tcloud"] = []coreplugin.IaCPlugin{{
+		ID: "p-1", PluginName: "tcloud", PluginVersion: "1.0.0",
+		Protocol: enumor.IaCPluginProtocolHTTP, State: enumor.IaCPluginStateEnabled,
+	}}
+	ps := newTestPluginSchema("tcloud", "1.0.0", cap)
+	ps.ConfigSchema = &tfjson.Schema{
+		Block: &tfjson.SchemaBlock{
+			Attributes: map[string]*tfjson.SchemaAttribute{
+				"secret_id":  {AttributeType: cty.String, Required: true},
+				"secret_key": {AttributeType: cty.String, Required: true, Sensitive: true},
+				"region":     {AttributeType: cty.String, Optional: true},
+			},
+		},
+	}
+	store.schemas[coreplugin.PluginInfo{Name: "tcloud", Version: "1.0.0"}] = ps
+	store.instances["inst-1"] = &coreplugin.IacPluginInstance{
+		ID:          "inst-1",
+		PluginName:  "tcloud",
+		Attrs:       map[string]any{"secret_id": "AK-1", "region": "ap-guangzhou"},
+		SecretAttrs: map[string]any{"secret_key": "SK-1"},
+	}
+
+	dataCli := newMockDataService(store)
+	schemaMgr := pluginschema.NewSchemaManager(dataCli, pluginschema.DefaultSchemaCacheTTL)
+	r, err := New(dataCli, schemaMgr, nil)
+	require.NoError(t, err)
+	kt := kit.New()
+
+	t.Run("merge valid provider_config overrides fields and skips nil key", func(t *testing.T) {
+		ctx, err := r.Resolve(kt, proto.CommonInstanceReq{
+			Plugin:           "tcloud",
+			PluginInstanceID: "inst-1",
+			TypeName:         "tcloud_host",
+			ProviderConfig:   map[string]any{"region": nil, "secret_key": "SK-OVERRIDE"},
+		}, enumor.IaCPluginOperationExecute)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{
+			"secret_id":  "AK-1",
+			"secret_key": "SK-OVERRIDE",
+			"region":     "ap-guangzhou",
+		}, ctx.Properties)
+	})
+
+	t.Run("invalid provider_config rejected with InvalidParameter and no secret leak", func(t *testing.T) {
+		_, err := r.Resolve(kt, proto.CommonInstanceReq{
+			Plugin:           "tcloud",
+			PluginInstanceID: "inst-1",
+			TypeName:         "tcloud_host",
+			ProviderConfig:   map[string]any{"secret_key": "SK-LEAK-CHECK", "bad_field": "x"},
+		}, enumor.IaCPluginOperationPlan)
+		require.Error(t, err)
+		assert.Equal(t, errf.InvalidParameter, errf.Error(err).Code)
+		assert.NotContains(t, err.Error(), "SK-LEAK-CHECK")
+	})
+
+	t.Run("empty ConfigSchema rejects non-empty provider_config with Aborted but allows empty", func(t *testing.T) {
+		psNoCfg := newTestPluginSchema("tcloud", "1.0.0", cap)
+		psNoCfg.ConfigSchema = nil
+		store.schemas[coreplugin.PluginInfo{Name: "tcloud", Version: "1.0.0"}] = psNoCfg
+		rNoCfg, err := New(dataCli, pluginschema.NewSchemaManager(dataCli, pluginschema.DefaultSchemaCacheTTL), nil)
+		require.NoError(t, err)
+
+		_, err = rNoCfg.Resolve(kt, proto.CommonInstanceReq{
+			Plugin:           "tcloud",
+			PluginInstanceID: "inst-1",
+			TypeName:         "tcloud_host",
+			ProviderConfig:   map[string]any{"region": "ap-nanjing"},
+		}, enumor.IaCPluginOperationPlan)
+		require.Error(t, err)
+		assert.Equal(t, errf.Aborted, errf.Error(err).Code)
+
+		ctx, err := rNoCfg.Resolve(kt, proto.CommonInstanceReq{
+			Plugin:           "tcloud",
+			PluginInstanceID: "inst-1",
+			TypeName:         "tcloud_host",
+		}, enumor.IaCPluginOperationPlan)
+		require.NoError(t, err)
+		assert.Equal(t, "ap-guangzhou", ctx.Properties["region"])
+	})
 }

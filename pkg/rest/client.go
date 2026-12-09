@@ -86,6 +86,13 @@ func NewClient(c *client.Capability, baseURL string) ClientInterface {
 	return client
 }
 
+// NewMaskedClient creates a rest client that masks request bodies in client-side logs.
+func NewMaskedClient(c *client.Capability, baseURL string) ClientInterface {
+	cli := NewClient(c, baseURL).(*Client)
+	cli.skipLogBody = true
+	return cli
+}
+
 // Client http client.
 type Client struct {
 	// base url.
@@ -96,15 +103,19 @@ type Client struct {
 
 	// client detection.
 	requestDuration *prometheus.HistogramVec
+
+	// skipLogBody masks request body in client-side logs when true.
+	skipLogBody bool
 }
 
 // Verb get request.
 func (r *Client) Verb(verb VerbType) *Request {
 	return &Request{
-		client:     r,
-		verb:       verb,
-		baseURL:    r.baseURL,
-		capability: r.capability,
+		client:      r,
+		verb:        verb,
+		baseURL:     r.baseURL,
+		capability:  r.capability,
+		skipLogBody: r.skipLogBody,
 	}
 }
 

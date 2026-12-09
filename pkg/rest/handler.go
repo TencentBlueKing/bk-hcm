@@ -54,6 +54,14 @@ func NewHandler() *Handler {
 	}
 }
 
+// NewMaskedHandler creates a restfull handler that masks request bodies in server-side logs,
+// regardless of URL path or verbose log level.
+func NewMaskedHandler() *Handler {
+	h := NewHandler()
+	h.skipLogBody = true
+	return h
+}
+
 // action defines a http request action
 type action struct {
 	Verb    string
@@ -64,8 +72,9 @@ type action struct {
 
 // Handler contains all the restfull http handler actions
 type Handler struct {
-	rootPath string
-	actions  []*action
+	rootPath    string
+	actions     []*action
+	skipLogBody bool
 }
 
 // Path defines the root path of the handler.
@@ -153,7 +162,7 @@ func (r *Handler) wrapperAction(action *action) func(req *restful.Request, resp 
 		defer recoverActionPanic(cts, kt, &errType)
 
 		cts.Kit = kt
-		if err := logRequestBody(action, req, cts); err != nil {
+		if err := logRequestBody(action, req, cts, r.skipLogBody); err != nil {
 			errType = metrics.ErrTypeInvalidParam
 			return
 		}
@@ -195,7 +204,13 @@ func recoverActionPanic(cts *Contexts, kt *kit.Kit, errType *metrics.ErrType) {
 	}
 }
 
-func logRequestBody(action *action, req *restful.Request, cts *Contexts) error {
+func logRequestBody(action *action, req *restful.Request, cts *Contexts, skipLogBody bool) error {
+	if skipLogBody {
+		logs.Infof("%s received restful request, body: %s, rid: %s",
+			action.Alias, constant.MaskedBodyPlaceholder, cts.Kit.Rid)
+		return nil
+	}
+
 	if !shouldLogRequestBody(req) {
 		return nil
 	}

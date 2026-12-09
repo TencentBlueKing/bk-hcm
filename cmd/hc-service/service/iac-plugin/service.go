@@ -36,11 +36,12 @@ import (
 func InitService(c *capability.Capability) {
 	s := &svc{httpPlugin: c.HTTPPlugin, router: c.PluginRouter}
 
-	h := rest.NewHandler()
+	h := rest.NewMaskedHandler()
 
 	h.Add("RegisterHTTPIaCPlugin", http.MethodPost, "/iac_plugins/http/register", s.RegisterHTTPIaCPlugin)
 	h.Add("UpgradeHTTPIaCPlugin", http.MethodPost, "/iac_plugins/http/upgrade", s.UpgradeHTTPIaCPlugin)
 	h.Add("UpdateHTTPIaCPlugin", http.MethodPost, "/iac_plugins/http/update", s.UpdateHTTPIaCPlugin)
+
 	initPluginInstanceService(c, h)
 
 	s.initNorthboundRoutes(h)

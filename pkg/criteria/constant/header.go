@@ -53,4 +53,6 @@ const (
 	BKHTTPCookieLanguageKey = "blueking_language"
 	// WebSourceAppCode app code for web source
 	WebSourceAppCode = "hcm-web-server"
+	// MaskedBodyPlaceholder is the placeholder written to logs when request body logging is masked.
+	MaskedBodyPlaceholder = "[masked]"
 )

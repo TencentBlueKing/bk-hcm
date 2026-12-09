@@ -99,7 +99,7 @@ func (req *GetSchemaReq) Validate() error {
 }
 
 // CommonInstanceReq defines the common addressing fields for instance-scoped northbound requests.
-// Northbound requests must never contain launch_config or plaintext credentials.
+// Northbound requests must never contain launch_config, and provider_config must never be logged in plaintext.
 type CommonInstanceReq struct {
 	// Plugin is the globally unique plugin name.
 	Plugin string `json:"plugin"`
@@ -107,6 +107,8 @@ type CommonInstanceReq struct {
 	PluginInstanceID string `json:"plugin_instance_id"`
 	// TypeName is the resource or data source type name.
 	TypeName string `json:"type_name"`
+	// ProviderConfig is the optional extra provider config overriding same-name instance properties.
+	ProviderConfig map[string]any `json:"provider_config,omitempty"`
 }
 
 // Validate validates CommonInstanceReq fields.
