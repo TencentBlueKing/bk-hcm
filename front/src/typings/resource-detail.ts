@@ -90,7 +90,7 @@ export type Disk = ByVendor<
       instance_id?: string;
     };
     aws: DiskEncryption & { attachment?: AwsDiskAttachment[] };
-    azure: DiskEncryption & { resource_group_name: string; sku_name?: string; zones?: string[] };
+    azure: DiskEncryption & { resource_group_name?: string; sku_name?: string; zones?: string[] };
     gcp: DiskEncryption & { self_link: string; source_image?: string; description?: string };
     huawei: DiskEncryption & { charge_type?: string; expire_time?: string };
   }

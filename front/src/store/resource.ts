@@ -34,8 +34,12 @@ const getBusinessApiPath = (type?: string) => {
   return '';
 };
 
-const isAzureVendorRule = (rule: RulesItem) =>
-  rule.field === 'vendor' && rule.op === QueryRuleOPEnum.EQ && rule.value === VendorEnum.AZURE;
+const isAzureVendorRule = ({ field, op, value }: RulesItem) => {
+  if (field !== 'vendor') return false;
+  if (op === QueryRuleOPEnum.EQ) return value === VendorEnum.AZURE;
+  const values: unknown[] = Array.isArray(value) ? value : [];
+  return op === QueryRuleOPEnum.IN && values.length > 0 && values.every((vendor) => vendor === VendorEnum.AZURE);
+};
 
 const isAzureDiskFilter = ({ op, rules }: QueryFilterType) =>
   op === 'and' &&
@@ -44,6 +48,46 @@ const isAzureDiskFilter = ({ op, rules }: QueryFilterType) =>
       isAzureVendorRule(rule) ||
       (rule.op === QueryRuleOPEnum.OR && rule.rules?.length && rule.rules.every(isAzureVendorRule)),
   );
+
+// 通用列表不返回 Azure 扩展字段：按当前页 id 回查一次补齐可用区，失败时静默保持原空态。
+// 单页 limit 与 IN 上限均为 500，一次请求即可覆盖整页，无需分批。
+const withAzureDiskZones = async (res: IListResData<Disk[]>, url: string): Promise<IListResData<Disk[]>> => {
+  const details = res.data?.details ?? [];
+  const ids = details
+    .filter((disk) => disk.vendor === VendorEnum.AZURE && !Array.isArray(disk.extension?.zones))
+    .map(({ id }) => id);
+  if (!ids.length) return res;
+
+  const zoneRes: IListResData<Disk[]> | undefined = await http
+    .post(
+      url,
+      {
+        filter: { op: 'and', rules: [{ field: 'id', op: QueryRuleOPEnum.IN, value: ids }] },
+        page: { count: false, start: 0, limit: ids.length },
+      },
+      // validateStatus 放行非 2xx，避免全局错误提示；globalError=false 时业务错误码也直接 resolve
+      { globalError: false, validateStatus: () => true, timeout: 5000 },
+    )
+    .catch((): undefined => undefined);
+  if (zoneRes?.code !== 0) return res;
+
+  const zonesById = new Map<string, string[]>();
+  for (const disk of zoneRes.data?.details ?? []) {
+    if (disk.vendor === VendorEnum.AZURE && disk.extension?.zones) zonesById.set(disk.id, disk.extension.zones);
+  }
+
+  return {
+    ...res,
+    data: {
+      ...res.data,
+      details: details.map((disk) => {
+        const zones = zonesById.get(disk.id);
+        if (!zones || disk.vendor !== VendorEnum.AZURE) return disk;
+        return { ...disk, extension: { ...disk.extension, zones } };
+      }),
+    },
+  };
+};
 
 export const useResourceStore = defineStore({
   id: 'resourceStore',
@@ -98,19 +142,19 @@ export const useResourceStore = defineStore({
         cancelPrevious: true,
       });
     },
-    listDisks(data: { page: IPageQuery; filter: QueryFilterType }): Promise<IListResData<Disk[]>> {
-      if (!isAzureDiskFilter(data.filter)) return this.list(data, 'disks');
-
-      const url = `${BK_HCM_AJAX_URL_PREFIX}/api/v1/cloud/${getBusinessApiPath()}vendors/${
-        VendorEnum.AZURE
-      }/disks/list`;
+    async listDisks(data: { page: IPageQuery; filter: QueryFilterType }): Promise<IListResData<Disk[]>> {
+      const baseUrl = `/api/v1/cloud/${getBusinessApiPath('disks')}`;
+      const azureUrl = `${baseUrl}vendors/${VendorEnum.AZURE}/disks/list`;
+      const azureOnly = isAzureDiskFilter(data.filter);
+      const url = azureOnly ? azureUrl : `${baseUrl}disks/list`;
       const { count } = data.page;
       const page = count ? { count, start: 0, limit: 0 } : data.page;
-      return http.post(
+      const result: IListResData<Disk[]> = await http.post(
         url,
         { ...data, page },
         { cancelPrevious: true, requestId: `post_${url}_${count ? 'count' : 'details'}` },
       );
+      return azureOnly || count ? result : withAzureDiskZones(result, azureUrl);
     },
     detail(type: string, id: number | string, vendor?: string) {
       if (vendor) {

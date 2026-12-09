@@ -72,30 +72,11 @@ export default defineComponent({
     if (props.detail.vendor === 'azure') {
       const zones = props.detail.extension?.zones;
       rules.splice(2, 1);
-      if (!zones) {
-        rules.push({
-          field: 'extension',
-          op: 'json_not_contains_path',
-          value: 'zones',
-        });
-      }
-      if (Array.isArray(zones) && zones.length > 0) {
-        rules.push({
-          op: 'or',
-          rules: [
-            {
-              field: 'extension',
-              op: 'json_not_contains_path',
-              value: 'zones',
-            },
-            {
-              field: 'extension.zones',
-              op: 'json_overlaps',
-              value: zones,
-            },
-          ],
-        });
-      }
+      const noZone = { field: 'extension', op: 'json_not_contains_path', value: 'zones' };
+      const zoneRule = zones?.length
+        ? { field: 'extension.zones', op: 'json_overlaps', value: zones }
+        : { field: 'extension.zones', op: 'json_length', value: 0 };
+      rules.push({ op: 'or', rules: [noZone, zoneRule] });
     }
 
     const { datas, pagination, isLoading, handlePageChange, handlePageSizeChange, handleSort } = useQueryList(
