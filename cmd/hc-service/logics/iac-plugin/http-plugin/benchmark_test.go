@@ -144,7 +144,7 @@ func setupBenchRouterAndExecutor(b testing.TB, pubPEM, secretVal string) (*route
 	}, "v1")
 	schemaMgr := pluginschema.NewSchemaManager(dataCli, pluginschema.DefaultSchemaCacheTTL)
 	httpPlugin := httpplugin.New(dataCli, nil, nil, schemaMgr, httpplugin.Options{Enabled: true})
-	r, err := router.New(dataCli, schemaMgr, httpPlugin)
+	r, err := router.New(dataCli, schemaMgr, httpPlugin, nil, nil)
 	if err != nil {
 		b.Fatalf("new router failed: %v", err)
 	}

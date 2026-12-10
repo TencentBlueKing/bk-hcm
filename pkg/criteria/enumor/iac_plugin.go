@@ -122,3 +122,23 @@ func (s IaCPluginTaskStatus) Validate() error {
 		return fmt.Errorf("unsupported iac plugin task status: %s", s)
 	}
 }
+
+// IaCPluginConfigType 标识待校验的 IaC 插件配置目标类型。
+type IaCPluginConfigType string
+
+const (
+	// IaCPluginConfigTypeResource 表示校验目标为受管资源（Resource）配置。
+	IaCPluginConfigTypeResource IaCPluginConfigType = "resource"
+	// IaCPluginConfigTypeDataSource 表示校验目标为数据源（Data Source）查询配置。
+	IaCPluginConfigTypeDataSource IaCPluginConfigType = "data"
+)
+
+// Validate 校验插件配置目标类型是否合法。
+func (t IaCPluginConfigType) Validate() error {
+	switch t {
+	case IaCPluginConfigTypeResource, IaCPluginConfigTypeDataSource:
+		return nil
+	default:
+		return fmt.Errorf("unsupported iac plugin config type: %s", t)
+	}
+}

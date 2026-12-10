@@ -273,6 +273,8 @@ type PlanResult struct {
 // ValidateReq is the request body of POST /iac_plugins/validate.
 type ValidateReq struct {
 	CommonInstanceReq `json:",inline"`
+	// ConfigType 标识待校验配置的目标类型，枚举值为 "resource" 或 "data"。
+	ConfigType enumor.IaCPluginConfigType `json:"config_type"`
 	// Config is the user configuration object to validate.
 	Config map[string]any `json:"config"`
 }
@@ -283,6 +285,9 @@ func (req *ValidateReq) Validate() error {
 		return errors.New("validate request is nil")
 	}
 	if err := req.CommonInstanceReq.Validate(); err != nil {
+		return err
+	}
+	if err := req.ConfigType.Validate(); err != nil {
 		return err
 	}
 	if req.Config == nil {
@@ -351,6 +356,8 @@ type StateResult struct {
 	Private *string `json:"private"`
 	// Identity is the resource identity object.
 	Identity map[string]any `json:"identity"`
+	// Diagnostics contains optional diagnostic items.
+	Diagnostics []coreplugin.Diagnostic `json:"diagnostics,omitempty"`
 }
 
 // ReadDataReq is the request body of POST /iac_plugins/read_data.
@@ -378,6 +385,8 @@ func (req *ReadDataReq) Validate() error {
 type ReadDataResult struct {
 	// State is the data source query result state.
 	State map[string]any `json:"state"`
+	// Diagnostics contains optional diagnostic items.
+	Diagnostics []coreplugin.Diagnostic `json:"diagnostics,omitempty"`
 }
 
 // ListReq is the request body of POST /iac_plugins/list.
