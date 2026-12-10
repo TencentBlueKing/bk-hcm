@@ -594,7 +594,8 @@ func concurrentListLoadBalancerBrief(kt *kit.Kit, cliSet *client.ClientSet, opt 
 func listLoadBalancerBriefPage(kt *kit.Kit, cliSet *client.ClientSet, opt *ListLoadBalancerBriefOption,
 	query loadBalancerBriefQuery) ([]corelb.LoadBalancerBrief, uint64, error) {
 
-	orderBy := typeslb.TCloudOrderByCreateTime
+	// 按 LoadBalancerName 排序，避免 CreateTime 重值导致分页漂移，并命中名称索引
+	orderBy := typeslb.TCloudOrderByLoadBalancerName
 	orderType := typeslb.TCloudCLBOrderAscending
 	req := &hcproto.TCloudListOption{
 		AccountID:  opt.AccountID,

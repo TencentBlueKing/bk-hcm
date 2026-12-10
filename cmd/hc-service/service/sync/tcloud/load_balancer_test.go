@@ -60,7 +60,7 @@ func TestBuildListOpt(t *testing.T) {
 	require.Equal(t, cloudIDs, opt.CloudIDs)
 	require.Equal(t, page, opt.Page)
 	require.Equal(t, cvt.ValToPtr(typeclb.TCloudCLBOrderAscending), opt.OrderType)
-	require.Equal(t, cvt.ValToPtr(typeclb.TCloudOrderByCreateTime), opt.OrderBy)
+	require.Equal(t, cvt.ValToPtr(typeclb.TCloudOrderByLoadBalancerName), opt.OrderBy)
 	require.Equal(t, core.MultiValueTagMap{"env": {"prod"}}, opt.TagFilters)
 }
 
