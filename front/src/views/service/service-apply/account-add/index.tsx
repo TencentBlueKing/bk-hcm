@@ -646,49 +646,6 @@ export default defineComponent({
       ],
     };
 
-    watch(
-      () => projectModel.type,
-      (val, oldValue) => {
-        formRef.value?.clearValidate(); // 切换清除表单检验
-        if (val === 'registration') {
-          // 登记账号
-          formList?.forEach((e) => {
-            if (optionalRequired.includes(e.property)) {
-              e.required = true;
-            }
-            if (projectModel.vendor === 'aws' && ['secretId', 'secretKey'].includes(e.property)) {
-              e.hidden = true;
-            }
-          });
-        } else if (val === 'resource') {
-          // 资源账号
-          formList?.forEach((e) => {
-            if (e.label && requiredData.includes(e.property)) {
-              // 资源账号必填项
-              e.required = true;
-            }
-          });
-        } else {
-          formList?.forEach((e) => {
-            if (projectModel.vendor === 'aws' && ['secretId', 'secretKey'].includes(e.property)) {
-              e.hidden = false;
-            }
-          });
-        }
-
-        // 安全审计账号暂不支持腾讯云
-        if (val === ACCOUNT_TYPE_ENUM.SECURITY_AUDIT && projectModel.vendor === VendorEnum.TCLOUD) {
-          projectModel.vendor = VendorEnum.AWS;
-        }
-
-        // 触发一次云厂商变更，因展示字段需要更新
-        if (oldValue !== undefined && val !== oldValue) {
-          changeCloud(projectModel.vendor);
-        }
-      },
-      { immediate: true },
-    );
-
     const formList = reactive<FormItems[]>([
       {
         label: t('账号类型'),
@@ -818,6 +775,49 @@ export default defineComponent({
         ),
       },
     ]);
+
+    watch(
+      () => projectModel.type,
+      (val, oldValue) => {
+        formRef.value?.clearValidate(); // 切换清除表单检验
+        if (val === 'registration') {
+          // 登记账号
+          formList?.forEach((e) => {
+            if (optionalRequired.includes(e.property)) {
+              e.required = true;
+            }
+            if (projectModel.vendor === 'aws' && ['secretId', 'secretKey'].includes(e.property)) {
+              e.hidden = true;
+            }
+          });
+        } else if (val === 'resource') {
+          // 资源账号
+          formList?.forEach((e) => {
+            if (e.label && requiredData.includes(e.property)) {
+              // 资源账号必填项
+              e.required = true;
+            }
+          });
+        } else {
+          formList?.forEach((e) => {
+            if (projectModel.vendor === 'aws' && ['secretId', 'secretKey'].includes(e.property)) {
+              e.hidden = false;
+            }
+          });
+        }
+
+        // 安全审计账号暂不支持腾讯云
+        if (val === ACCOUNT_TYPE_ENUM.SECURITY_AUDIT && projectModel.vendor === VendorEnum.TCLOUD) {
+          projectModel.vendor = VendorEnum.AWS;
+        }
+
+        // 触发一次云厂商变更，因展示字段需要更新
+        if (oldValue !== undefined && val !== oldValue) {
+          changeCloud(projectModel.vendor);
+        }
+      },
+      { immediate: true },
+    );
 
     return () => (
       <div class='form-container flex-row justify-content-between'>

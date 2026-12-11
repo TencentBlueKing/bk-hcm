@@ -21,9 +21,30 @@ export interface MockApisOptions {
   idleVipsFail?: boolean;
   /** idle_vips/list 响应延迟，模拟慢接口 */
   idleVipsDelayMs?: number;
+  /** 证书列表数据，默认使用共享 mock */
+  certificates?: typeof mockData.certificates;
   /** 子网条件同步返回业务错误 */
   subnetSyncFail?: boolean;
 }
+
+const matchCertificateRule = (cert: (typeof mockData.certificates)[number], rule: any): boolean => {
+  if (rule?.op === 'or') return (rule.rules ?? []).some((item: any) => matchCertificateRule(cert, item));
+  const value = cert[rule.field as keyof typeof cert];
+  if (rule.op === 'eq') return value === rule.value;
+  if (rule.op === 'in') return Array.isArray(rule.value) && rule.value.includes(value);
+  if (rule.op === 'cs' || rule.op === 'cis') {
+    const source = String(value ?? '');
+    const keyword = String(rule.value ?? '');
+    return rule.op === 'cis' ? source.toLowerCase().includes(keyword.toLowerCase()) : source.includes(keyword);
+  }
+  return true;
+};
+
+const filterCertificates = (certificates: typeof mockData.certificates, filter: any) =>
+  (filter?.rules ?? []).reduce(
+    (result: typeof mockData.certificates, rule: any) => result.filter((cert) => matchCertificateRule(cert, rule)),
+    certificates,
+  );
 
 export async function mockApis(page: Page, options: MockApisOptions = {}): Promise<void> {
   await page.addInitScript(() => localStorage.setItem('bk-hcm-release-note-version', 'e2e'));
@@ -81,6 +102,18 @@ export async function mockApis(page: Page, options: MockApisOptions = {}): Promi
       data = { details: vips, count: vips.length };
     } else if (pathname.endsWith('/bandwidth_packages/query')) {
       data = { packages: [], total_count: 0 };
+    } else if (pathname.endsWith('/certs/list')) {
+      const certificates = filterCertificates(options.certificates ?? mockData.certificates, requestBody?.filter);
+      const page = requestBody?.page ?? {};
+      if (page.count === true) {
+        data = { details: [], count: certificates.length };
+      } else {
+        const start = Number(page.start) || 0;
+        const limit = Number(page.limit) || certificates.length;
+        data = { details: certificates.slice(start, start + limit), count: certificates.length };
+      }
+    } else if (/\/load_balancers\/clb-e2e$/.test(pathname)) {
+      data = mockData.clbDetails;
     } else if (pathname.endsWith('/subnets/list')) {
       const page = requestBody?.page ?? {};
       data =

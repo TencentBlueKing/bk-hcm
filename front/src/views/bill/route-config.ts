@@ -15,6 +15,8 @@ import {
   MENU_BILL_MANAGE_ADJUST,
 } from '@/constants/menu-symbol';
 
+const isAccountBillEnabled = () => window.PROJECT_CONFIG.ENABLE_ACCOUNT_BILL === 'true';
+
 // 列表页的查看权限由 meta.auth.view 拦截；侧栏显隐由 constants/view-auth.ts 的 hideMenu 决定
 // 二级账号面向普通用户：无权限也要显示菜单，点进去由无权限页引导自行申请，所以不配 hideMenu
 const billAccountManage: RouteRecordRaw[] = [
@@ -24,6 +26,7 @@ const billAccountManage: RouteRecordRaw[] = [
     component: () => import('./account/account-manage/root-account-list.vue'),
     meta: {
       ...new Meta({
+        available: isAccountBillEnabled,
         owner: MENU_RESOURCE,
         activeKey: MENU_BILL_ROOT_ACCOUNT,
         auth: { view: { type: AUTH_FIND_ROOT_ACCOUNT } },
@@ -38,6 +41,7 @@ const billAccountManage: RouteRecordRaw[] = [
     component: () => import('./account/create-account/create-first-account'),
     meta: {
       ...new Meta({
+        available: isAccountBillEnabled,
         owner: MENU_RESOURCE,
         activeKey: MENU_BILL_ROOT_ACCOUNT,
         menu: { i18n: '录入一级账号', relative: MENU_BILL_ROOT_ACCOUNT },
@@ -51,6 +55,7 @@ const billAccountManage: RouteRecordRaw[] = [
     component: () => import('./account/account-manage/main-account-list.vue'),
     meta: {
       ...new Meta({
+        available: isAccountBillEnabled,
         owner: MENU_RESOURCE,
         activeKey: MENU_BILL_MAIN_ACCOUNT,
         auth: { view: { type: AUTH_FIND_MAIN_ACCOUNT } },
@@ -65,6 +70,7 @@ const billAccountManage: RouteRecordRaw[] = [
     component: () => import('./account/create-account/create-second-account'),
     meta: {
       ...new Meta({
+        available: isAccountBillEnabled,
         owner: MENU_RESOURCE,
         activeKey: MENU_BILL_MAIN_ACCOUNT,
         menu: { i18n: '创建二级账号', relative: MENU_BILL_MAIN_ACCOUNT },
@@ -133,6 +139,7 @@ const billManage: RouteRecordRaw[] = [
     ],
     meta: {
       ...new Meta({
+        available: isAccountBillEnabled,
         owner: MENU_RESOURCE,
         activeKey: MENU_BILL_MANAGE,
         menu: { i18n: '账单管理' },

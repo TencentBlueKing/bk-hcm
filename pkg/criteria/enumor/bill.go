@@ -77,6 +77,19 @@ func (b BillDayNumber) Validate() error {
 // CurrencyCode 货币代码
 type CurrencyCode string
 
+// Equal 判断两个币种是否相同。RMB 与 CNY 都表示人民币，比较时视为同一币种。
+func (c CurrencyCode) Equal(other CurrencyCode) bool {
+	return c.canonical() == other.canonical()
+}
+
+// canonical 将人民币别名 RMB 归一为 CNY。
+func (c CurrencyCode) canonical() CurrencyCode {
+	if c == CurrencyRMBAlias {
+		return CurrencyCNY
+	}
+	return c
+}
+
 const (
 	// CurrencyUSD usd currency
 	CurrencyUSD CurrencyCode = "USD"
@@ -84,6 +97,8 @@ const (
 	CurrencyCNY CurrencyCode = "CNY"
 	// CurrencyRMB rmb currency
 	CurrencyRMB = CurrencyCNY
+	// CurrencyRMBAlias 人民币的非 ISO 写法，与 CNY 等价。调账页面提交的币种值为 RMB。
+	CurrencyRMBAlias CurrencyCode = "RMB"
 )
 
 // BillAdjustmentType 调账类型

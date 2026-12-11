@@ -1,9 +1,8 @@
 <script lang="ts" setup>
 import { computed, provide, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getCurrentTopMenu, toMenuKey, type IMenu } from '@/common/menu-service';
+import { getCurrentTopMenu, isMenuAuthorized, toMenuKey, type IMenu } from '@/common/menu-service';
 import { MENU_BUSINESS } from '@/constants/menu-symbol';
-import { viewAuthConfig } from '@/constants/view-auth';
 import { useAuthStore } from '@/store/auth';
 import { useMenuFavorite } from '@/hooks/use-menu-favorite';
 import { useMenuCollapse, FAVORITES_SECTION_KEY } from '@/hooks/use-menu-collapse';
@@ -17,34 +16,27 @@ const authStore = useAuthStore();
 const { lastClickSource, isFavorite, getFavoriteMenus } = useMenuFavorite();
 const { setCollapsed, getOpenedKeys } = useMenuCollapse();
 
-const ungrouped = Symbol('ungrouped');
-
 const isBusiness = computed(() => route.matched[0]?.name === MENU_BUSINESS);
 
-const currentTopMenuId = computed(() => route.matched[0]?.name as symbol | undefined);
+const currentTopMenuId = computed(() => getCurrentTopMenu(route)?.id as symbol | undefined);
 const topMenuKey = computed(() => currentTopMenuId.value?.description ?? '');
 
-// 菜单 id 与 viewId 是同一个 Symbol 常量，按引用比较
-const hideMenuIds = new Set(viewAuthConfig.filter((config) => config.hideMenu).map((config) => config.viewId));
-
-// 受控菜单需权限数据已返回且有权限才显示，接口失败时不显示
-const isMenuAuthorized = (menu: IMenu) =>
-  !hideMenuIds.has(menu.id) || (authStore.isViewPermissionCached(menu.id) && authStore.hasViewPermission(menu.id));
-
 const allMenus = computed(() => (getCurrentTopMenu(route)?.menu ?? []).filter((menu) => menu.route?.name));
-const authorizedMenus = computed(() => allMenus.value.filter(isMenuAuthorized));
+const authorizedMenus = computed(() => allMenus.value.filter((menu) => isMenuAuthorized(menu, authStore)));
 
 // 失效收藏按菜单是否存在清理；无权限的只是不显示，权限恢复后收藏仍在
 const favoriteMenus = computed(() => {
   if (!currentTopMenuId.value) return [];
-  return getFavoriteMenus(currentTopMenuId.value, allMenus.value).filter(isMenuAuthorized);
+  return getFavoriteMenus(currentTopMenuId.value, allMenus.value).filter((menu) => isMenuAuthorized(menu, authStore));
 });
 const hasFavorites = computed(() => favoriteMenus.value.length > 0);
 
 const menuGroups = computed(() => {
   const groups = new Map<string | symbol, IMenu[]>();
   authorizedMenus.value.forEach((menu) => {
-    const group = menu.group ?? ungrouped;
+    // 无 group 的菜单各自独立成组：分组顺序由菜单在数组中的位置决定，
+    // 否则所有未分组项会被合并到同一个桶里，挤到侧栏最前面，无法按预期排序
+    const group = menu.group ?? Symbol(`ungrouped_${toMenuKey(menu.id)}`);
     groups.set(group, [...(groups.get(group) ?? []), menu]);
   });
   return groups;
@@ -140,7 +132,7 @@ const handleChangeBusiness = (id: number) => {
       >
         <div :class="{ 'menu-regular-dim': dimRegularMenu }">
           <template v-for="[group, menus] of menuGroups">
-            <template v-if="group === ungrouped">
+            <template v-if="!menus?.[0]?.group">
               <MenuItem v-for="menu in menus" :key="toMenuKey(menu.id)" :menu="menu" :top-menu-id="currentTopMenuId" />
             </template>
             <bk-submenu v-else :title="group" :key="group">
