@@ -6,7 +6,7 @@ import { formatJSON } from '@/utils';
 import { useWhereAmI } from '@/hooks/useWhereAmI';
 import { QueryRuleOPEnum } from '@/typings';
 import type { ModelPropertyForm } from '@/model/typings';
-import { usePermissionPolicyStore, type IPermissionPolicyItem } from '@/store/cloud-account-manage/permission-policy';
+import { usePermissionPolicyStore, type IPermissionPolicyItem } from '@/store/permission-policy';
 import { useSecondaryAccountStore } from '@/store/cloud-account-manage/secondary-account';
 import type { IPermissionTemplateItem } from '@/store/cloud-account-manage/permission-template';
 import { useFormChange } from '@/hooks/use-form-change';
