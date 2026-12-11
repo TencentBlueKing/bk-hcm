@@ -71,36 +71,33 @@ func (act ListenerRuleAddTargetAction) Run(kt run.ExecuteKit, params any) (any, 
 	}
 
 	// detail 状态检查
-	reason, err := validateDetailListStatus(kt.Kit(), opt.ManagementDetailIDs)
+	checkRes, err := actionflow.StartTaskDetails(kt.Kit(), opt.ManagementDetailIDs)
 	if err != nil {
-		logs.Errorf("validate detail list status failed, err: %v, reason: %s, rid: %s", err, reason, kt.Kit().Rid)
+		logs.Errorf("start task detail failed, err: %v, opt: %+v, rid: %s", err, opt, kt.Kit().Rid)
 		return nil, err
 	}
-	if len(reason) > 0 {
-		return reason, nil
-	}
-	if err = actionflow.BatchUpdateTaskDetailState(kt.Kit(), opt.ManagementDetailIDs,
-		enumor.TaskDetailRunning); err != nil {
-		logs.Errorf("fail to update task detail state, err: %v, opt: %+v rid: %s", err, opt, kt.Kit().Rid)
-		return nil, err
-	}
-
-	info, err := actcli.GetDataService().Global.Cloud.GetResBasicInfo(kt.Kit(), enumor.LoadBalancerCloudResType,
-		opt.LoadBalancerID, "vendor")
-	if err != nil {
-		logs.Errorf("fail to get load balancer info, err: %v, res id: %s, rid: %s", err, opt.LoadBalancerID,
-			kt.Kit().Rid)
-		return nil, err
+	if checkRes.Skip {
+		return checkRes.SkipReason, nil
 	}
 
 	taskDetailState := enumor.TaskDetailSuccess
 	defer func() {
 		// 更新任务状态
-		if err = actionflow.BatchUpdateTaskDetailResultState(kt.Kit(), opt.ManagementDetailIDs, taskDetailState,
-			nil, err); err != nil {
-			logs.Errorf("fail to update task detail state, err: %v, opt: %+v rid: %s", err, opt, kt.Kit().Rid)
+		if updateErr := actionflow.BatchUpdateTaskDetailResultState(kt.Kit(), checkRes.RunnableIDs, taskDetailState,
+			nil, err); updateErr != nil {
+			logs.Errorf("fail to update task detail state, err: %v, opt: %+v rid: %s", updateErr, opt, kt.Kit().Rid)
 		}
 	}()
+
+	info, err := actcli.GetDataService().Global.Cloud.GetResBasicInfo(kt.Kit(), enumor.LoadBalancerCloudResType,
+		opt.LoadBalancerID, "vendor")
+	if err != nil {
+		taskDetailState = enumor.TaskDetailFailed
+		logs.Errorf("fail to get load balancer info, err: %v, res id: %s, rid: %s", err, opt.LoadBalancerID,
+			kt.Kit().Rid)
+		return nil, err
+	}
+
 	switch info.Vendor {
 	case enumor.TCloud:
 		if err = actcli.GetHCService().TCloud.Clb.BatchRegisterTargetToListenerRule(kt.Kit(), opt.LoadBalancerID,

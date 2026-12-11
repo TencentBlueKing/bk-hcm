@@ -25,14 +25,17 @@ import (
 	actcli "hcm/cmd/task-server/logics/action/cli"
 	actionflow "hcm/cmd/task-server/logics/flow"
 	"hcm/pkg/api/core"
+	dataproto "hcm/pkg/api/data-service/cloud"
 	hclb "hcm/pkg/api/hc-service/load-balancer"
 	"hcm/pkg/async/action"
 	"hcm/pkg/async/action/run"
 	"hcm/pkg/criteria/enumor"
 	"hcm/pkg/criteria/errf"
 	"hcm/pkg/criteria/validator"
+	"hcm/pkg/dal/dao/tools"
 	"hcm/pkg/kit"
 	"hcm/pkg/logs"
+	cvt "hcm/pkg/tools/converter"
 	"hcm/pkg/tools/json"
 	"hcm/pkg/tools/slice"
 
@@ -133,26 +136,20 @@ func (act AddTargetToGroupAction) Run(kt run.ExecuteKit, params interface{}) (in
 		return nil, errf.New(errf.InvalidParameter, "params type mismatch")
 	}
 
-	reason, err := validateDetailListStatus(kt.Kit(), opt.ManagementDetailIDs)
+	checkRes, err := actionflow.StartTaskDetails(kt.Kit(), opt.ManagementDetailIDs)
 	if err != nil {
-		logs.Errorf("validate detail list status failed, err: %v, reason: %s, rid: %s", err, reason, kt.Kit().Rid)
+		logs.Errorf("start task detail failed, err: %v, opt: %+v, rid: %s", err, opt, kt.Kit().Rid)
 		return nil, err
 	}
-	if len(reason) > 0 {
-		return reason, nil
-	}
-
-	if err = actionflow.BatchUpdateTaskDetailState(kt.Kit(), opt.ManagementDetailIDs,
-		enumor.TaskDetailRunning); err != nil {
-		logs.Errorf("fail to update task detail state, err: %v, opt: %+v rid: %s", err, opt, kt.Kit().Rid)
-		return nil, err
+	if checkRes.Skip {
+		return checkRes.SkipReason, nil
 	}
 
 	var result *hclb.BatchCreateResult
 	taskDetailState := enumor.TaskDetailSuccess
 	defer func() {
 		// 更新任务状态
-		if err = actionflow.BatchUpdateTaskDetailResultState(kt.Kit(), opt.ManagementDetailIDs, taskDetailState,
+		if err = actionflow.BatchUpdateTaskDetailResultState(kt.Kit(), checkRes.RunnableIDs, taskDetailState,
 			result, err); err != nil {
 			logs.Errorf("fail to update task detail state, err: %v, opt: %+v rid: %s", err, opt, kt.Kit().Rid)
 		}
@@ -241,24 +238,19 @@ func (act RemoveTargetAction) Run(kt run.ExecuteKit, params interface{}) (interf
 		return nil, errf.New(errf.InvalidParameter, "params type mismatch")
 	}
 
-	reason, err := validateDetailListStatus(kt.Kit(), opt.ManagementDetailIDs)
+	checkRes, err := actionflow.StartTaskDetails(kt.Kit(), opt.ManagementDetailIDs)
 	if err != nil {
-		logs.Errorf("validate detail list status failed, err: %v, reason: %s, rid: %s", err, reason, kt.Kit().Rid)
+		logs.Errorf("start task detail failed, err: %v, opt: %+v, rid: %s", err, opt, kt.Kit().Rid)
 		return nil, err
 	}
-	if len(reason) > 0 {
-		return reason, nil
-	}
-	if err = actionflow.BatchUpdateTaskDetailState(kt.Kit(), opt.ManagementDetailIDs,
-		enumor.TaskDetailRunning); err != nil {
-		logs.Errorf("fail to update task detail state, err: %v, opt: %+v rid: %s", err, opt, kt.Kit().Rid)
-		return nil, err
+	if checkRes.Skip {
+		return checkRes.SkipReason, nil
 	}
 	var result *hclb.BatchCreateResult
 	taskDetailState := enumor.TaskDetailSuccess
 	defer func() {
 		// 更新任务状态
-		if err = actionflow.BatchUpdateTaskDetailResultState(kt.Kit(), opt.ManagementDetailIDs, taskDetailState,
+		if err = actionflow.BatchUpdateTaskDetailResultState(kt.Kit(), checkRes.RunnableIDs, taskDetailState,
 			result, err); err != nil {
 			logs.Errorf("fail to update task detail state, err: %v, opt: %+v rid: %s", err, opt, kt.Kit().Rid)
 		}
@@ -320,31 +312,40 @@ func (act ModifyTargetPortAction) Run(kt run.ExecuteKit, params interface{}) (in
 	if !ok {
 		return nil, errf.New(errf.InvalidParameter, "params type mismatch")
 	}
-	reason, err := validateDetailListStatus(kt.Kit(), opt.ManagementDetailIDs)
+	checkRes, err := actionflow.StartTaskDetails(kt.Kit(), opt.ManagementDetailIDs)
 	if err != nil {
-		logs.Errorf("validate detail list status failed, err: %v, reason: %s, rid: %s", err, reason, kt.Kit().Rid)
+		logs.Errorf("start task detail failed, err: %v, opt: %+v, rid: %s", err, opt, kt.Kit().Rid)
 		return nil, err
 	}
-	if len(reason) > 0 {
-		return reason, nil
-	}
-	if err = actionflow.BatchUpdateTaskDetailState(kt.Kit(), opt.ManagementDetailIDs,
-		enumor.TaskDetailRunning); err != nil {
-		logs.Errorf("fail to update task detail state, err: %v, opt: %+v rid: %s", err, opt, kt.Kit().Rid)
-		return nil, err
+	if checkRes.Skip {
+		return checkRes.SkipReason, nil
 	}
 
 	var result *hclb.BatchCreateResult
 	taskDetailState := enumor.TaskDetailSuccess
 	defer func() {
 		// 更新任务状态
-		if err = actionflow.BatchUpdateTaskDetailResultState(kt.Kit(), opt.ManagementDetailIDs, taskDetailState,
+		if err = actionflow.BatchUpdateTaskDetailResultState(kt.Kit(), checkRes.RunnableIDs, taskDetailState,
 			nil, err); err != nil {
 			logs.Errorf("fail to update task detail state, err: %v, opt: %+v rid: %s", err, opt, kt.Kit().Rid)
 		}
 	}()
+	// RunnableIDs 包含 init 和已处于 running 的明细；InitIDs 更少说明有明细上次已在 running 中，本次属于重入执行
+	isReentry := len(checkRes.InitIDs) < len(checkRes.RunnableIDs)
 	// 分批处理RsList，每批最多500个，避免超过API限制
 	for _, rsBatch := range slice.Split(opt.TCloudBatchOperateTargetReq.RsList, int(core.DefaultMaxPageLimit)) {
+		if isReentry {
+			rsBatch, err = filterPendingModifyPortTargets(kt.Kit(), rsBatch)
+			if err != nil {
+				taskDetailState = enumor.TaskDetailFailed
+				logs.Errorf("filter pending modify port targets failed, err: %v, rid: %s", err, kt.Kit().Rid)
+				return result, err
+			}
+			if len(rsBatch) == 0 {
+				continue
+			}
+		}
+
 		batchReq := &hclb.TCloudBatchOperateTargetReq{
 			TargetGroupID: opt.TCloudBatchOperateTargetReq.TargetGroupID,
 			LbID:          opt.TCloudBatchOperateTargetReq.LbID,
@@ -401,25 +402,20 @@ func (act ModifyTargetWeightAction) Run(kt run.ExecuteKit, params interface{}) (
 		return nil, errf.New(errf.InvalidParameter, "params type mismatch")
 	}
 
-	reason, err := validateDetailListStatus(kt.Kit(), opt.ManagementDetailIDs)
+	checkRes, err := actionflow.StartTaskDetails(kt.Kit(), opt.ManagementDetailIDs)
 	if err != nil {
-		logs.Errorf("validate detail list status failed, err: %v, reason: %s, rid: %s", err, reason, kt.Kit().Rid)
+		logs.Errorf("start task detail failed, err: %v, opt: %+v, rid: %s", err, opt, kt.Kit().Rid)
 		return nil, err
 	}
-	if len(reason) > 0 {
-		return reason, nil
-	}
-	if err = actionflow.BatchUpdateTaskDetailState(kt.Kit(), opt.ManagementDetailIDs,
-		enumor.TaskDetailRunning); err != nil {
-		logs.Errorf("fail to update task detail state, err: %v, opt: %+v rid: %s", err, opt, kt.Kit().Rid)
-		return nil, err
+	if checkRes.Skip {
+		return checkRes.SkipReason, nil
 	}
 
 	var result *hclb.BatchCreateResult
 	taskDetailState := enumor.TaskDetailSuccess
 	defer func() {
 		// 更新任务状态
-		if err = actionflow.BatchUpdateTaskDetailResultState(kt.Kit(), opt.ManagementDetailIDs, taskDetailState,
+		if err = actionflow.BatchUpdateTaskDetailResultState(kt.Kit(), checkRes.RunnableIDs, taskDetailState,
 			nil, err); err != nil {
 			logs.Errorf("fail to update task detail state, err: %v, opt: %+v rid: %s", err, opt, kt.Kit().Rid)
 		}
@@ -457,21 +453,44 @@ func (act ModifyTargetWeightAction) Rollback(kt run.ExecuteKit, params interface
 	return nil
 }
 
-func validateDetailListStatus(kt *kit.Kit, detailIDs []string) (string, error) {
-	// detail 状态检查
-	detailList, err := actionflow.ListTaskDetail(kt, detailIDs)
+// filterPendingModifyPortTargets 查询本地 target 当前端口并过滤掉已更新为目标端口的 RS，
+// 避免重入时对已完成改端口的 RS 再次按旧端口调用云 API 报错。
+func filterPendingModifyPortTargets(kt *kit.Kit, rsBatch []*dataproto.TargetBaseReq) (
+	[]*dataproto.TargetBaseReq, error) {
+
+	targetIDs := make([]string, 0, len(rsBatch))
+	for _, rs := range rsBatch {
+		if rs.ID != "" && rs.NewPort != nil {
+			targetIDs = append(targetIDs, rs.ID)
+		}
+	}
+	if len(targetIDs) == 0 {
+		return rsBatch, nil
+	}
+
+	req := &core.ListReq{
+		Filter: tools.ContainersExpression("id", targetIDs),
+		Page:   core.NewDefaultBasePage(),
+	}
+	resp, err := actcli.GetDataService().Global.LoadBalancer.ListTarget(kt, req)
 	if err != nil {
-		return fmt.Sprintf("task detail query failed"), err
+		return nil, err
 	}
-	for _, detail := range detailList {
-		if detail.State == enumor.TaskDetailCancel {
-			// 任务被取消，跳过该批次
-			return fmt.Sprintf("task detail %s canceled", detail.ID), nil
-		}
-		if detail.State != enumor.TaskDetailInit {
-			return "", errf.Newf(errf.InvalidParameter, "task management detail(%s) status(%s) is not init",
-				detail.ID, detail.State)
-		}
+
+	dbPortByID := make(map[string]int64, len(resp.Details))
+	for _, target := range resp.Details {
+		dbPortByID[target.ID] = target.Port
 	}
-	return "", nil
+
+	pending := make([]*dataproto.TargetBaseReq, 0, len(rsBatch))
+	for _, rs := range rsBatch {
+		if rs.ID != "" && rs.NewPort != nil {
+			if curPort, ok := dbPortByID[rs.ID]; ok && curPort == cvt.PtrToVal(rs.NewPort) {
+				continue
+			}
+		}
+		pending = append(pending, rs)
+	}
+
+	return pending, nil
 }

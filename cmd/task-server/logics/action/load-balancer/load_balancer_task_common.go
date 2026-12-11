@@ -69,50 +69,50 @@ func getListenerWithLb(kt *kit.Kit, lblID string) (*corelb.BaseLoadBalancer,
 	return &lb, &listener, nil
 }
 
-// isHealthCheckChange 七层规则不支持设置检查端口
+// isHealthCheckChange 仅对比 req 中非 nil 字段，未传字段走云端默认配置；七层规则不支持设置检查端口，不比较 CheckPort。
 func isHealthCheckChange(req *corelb.TCloudHealthCheckInfo, db *corelb.TCloudHealthCheckInfo, isL7 bool) bool {
 	if req == nil || db == nil {
 		// 请求或数据库为空，默认参数
 		return false
 	}
-	if !assert.IsPtrInt64Equal(req.HealthSwitch, db.HealthSwitch) {
+	if req.HealthSwitch != nil && !assert.IsPtrInt64Equal(req.HealthSwitch, db.HealthSwitch) {
 		return true
 	}
-	if !assert.IsPtrInt64Equal(req.TimeOut, db.TimeOut) {
+	if req.TimeOut != nil && !assert.IsPtrInt64Equal(req.TimeOut, db.TimeOut) {
 		return true
 	}
-	if !assert.IsPtrInt64Equal(req.IntervalTime, db.IntervalTime) {
+	if req.IntervalTime != nil && !assert.IsPtrInt64Equal(req.IntervalTime, db.IntervalTime) {
 		return true
 	}
-	if !assert.IsPtrInt64Equal(req.HealthNum, db.HealthNum) {
+	if req.HealthNum != nil && !assert.IsPtrInt64Equal(req.HealthNum, db.HealthNum) {
 		return true
 	}
-	if !assert.IsPtrInt64Equal(req.UnHealthNum, db.UnHealthNum) {
+	if req.UnHealthNum != nil && !assert.IsPtrInt64Equal(req.UnHealthNum, db.UnHealthNum) {
 		return true
 	}
 	// 七层规则不支持设置检查端口, 这里不比较该数据
-	if isL7 && !assert.IsPtrInt64Equal(req.CheckPort, db.CheckPort) {
+	if !isL7 && req.CheckPort != nil && !assert.IsPtrInt64Equal(req.CheckPort, db.CheckPort) {
 		return true
 	}
-	if !assert.IsPtrStringEqual(req.ContextType, db.ContextType) {
+	if req.ContextType != nil && !assert.IsPtrStringEqual(req.ContextType, db.ContextType) {
 		return true
 	}
-	if !assert.IsPtrStringEqual(req.SendContext, db.SendContext) {
+	if req.SendContext != nil && !assert.IsPtrStringEqual(req.SendContext, db.SendContext) {
 		return true
 	}
-	if !assert.IsPtrStringEqual(req.RecvContext, db.RecvContext) {
+	if req.RecvContext != nil && !assert.IsPtrStringEqual(req.RecvContext, db.RecvContext) {
 		return true
 	}
-	if !assert.IsPtrStringEqual(req.CheckType, db.CheckType) {
+	if req.CheckType != nil && !assert.IsPtrStringEqual(req.CheckType, db.CheckType) {
 		return true
 	}
-	if !assert.IsPtrStringEqual(req.HttpVersion, db.HttpVersion) {
+	if req.HttpVersion != nil && !assert.IsPtrStringEqual(req.HttpVersion, db.HttpVersion) {
 		return true
 	}
-	if !assert.IsPtrInt64Equal(req.SourceIpType, db.SourceIpType) {
+	if req.SourceIpType != nil && !assert.IsPtrInt64Equal(req.SourceIpType, db.SourceIpType) {
 		return true
 	}
-	if !assert.IsPtrStringEqual(req.ExtendedCode, db.ExtendedCode) {
+	if req.ExtendedCode != nil && !assert.IsPtrStringEqual(req.ExtendedCode, db.ExtendedCode) {
 		return true
 	}
 
@@ -129,19 +129,19 @@ func isHealthHttpCheckChange(req *corelb.TCloudHealthCheckInfo, db *corelb.TClou
 		// 请求或数据库为空，默认参数
 		return false
 	}
-	if !assert.IsPtrInt64Equal(req.HttpCode, db.HttpCode) {
+	if req.HttpCode != nil && !assert.IsPtrInt64Equal(req.HttpCode, db.HttpCode) {
 		return true
 	}
-	if !assert.IsPtrStringEqual(req.HttpCheckPath, db.HttpCheckPath) {
+	if req.HttpCheckPath != nil && !assert.IsPtrStringEqual(req.HttpCheckPath, db.HttpCheckPath) {
 		return true
 	}
-	if !assert.IsPtrStringEqual(req.HttpCheckDomain, db.HttpCheckDomain) {
+	if req.HttpCheckDomain != nil && !assert.IsPtrStringEqual(req.HttpCheckDomain, db.HttpCheckDomain) {
 		return true
 	}
-	if !assert.IsPtrStringEqual(req.HttpCheckMethod, db.HttpCheckMethod) {
+	if req.HttpCheckMethod != nil && !assert.IsPtrStringEqual(req.HttpCheckMethod, db.HttpCheckMethod) {
 		return true
 	}
-	if !assert.IsPtrStringEqual(req.HttpVersion, db.HttpVersion) {
+	if req.HttpVersion != nil && !assert.IsPtrStringEqual(req.HttpVersion, db.HttpVersion) {
 		return true
 	}
 	return false

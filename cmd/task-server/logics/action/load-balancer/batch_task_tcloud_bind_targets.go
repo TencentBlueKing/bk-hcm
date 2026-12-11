@@ -91,24 +91,12 @@ func (act BatchTaskBindTargetAction) Run(kt run.ExecuteKit, params any) (result 
 	if !ok {
 		return nil, errf.New(errf.InvalidParameter, "params type mismatch")
 	}
-	detailList, err := actionflow.ListTaskDetail(asyncKit, opt.ManagementDetailIDs)
+	checkRes, err := actionflow.StartTaskDetails(asyncKit, opt.ManagementDetailIDs)
 	if err != nil {
-		return fmt.Sprintf("task detail query failed"), err
+		return nil, err
 	}
-	for _, detail := range detailList {
-		if detail.State == enumor.TaskDetailCancel {
-			// 任务被取消，跳过该批次
-			return fmt.Sprintf("task detail %s canceled", detail.ID), nil
-		}
-		if detail.State != enumor.TaskDetailInit {
-			return nil, errf.Newf(errf.InvalidParameter, "task management detail(%s) status(%s) is not init",
-				detail.ID, detail.State)
-		}
-	}
-	// 更新任务状态为 running
-	if err = actionflow.BatchUpdateTaskDetailState(asyncKit, opt.ManagementDetailIDs,
-		enumor.TaskDetailRunning); err != nil {
-		return fmt.Sprintf("fail to update detail to running"), err
+	if checkRes.Skip {
+		return checkRes.SkipReason, nil
 	}
 
 	defer func() {
@@ -118,7 +106,7 @@ func (act BatchTaskBindTargetAction) Run(kt run.ExecuteKit, params any) (result 
 			// 更新为失败
 			targetState = enumor.TaskDetailFailed
 		}
-		err = actionflow.BatchUpdateTaskDetailResultState(asyncKit, opt.ManagementDetailIDs, targetState, nil, taskErr)
+		err = actionflow.BatchUpdateTaskDetailResultState(asyncKit, checkRes.RunnableIDs, targetState, nil, taskErr)
 		if err != nil {
 			logs.Errorf("fail to set detail to %s after cloud operation finished, err: %v, rid: %s",
 				targetState, err, asyncKit.Rid)
