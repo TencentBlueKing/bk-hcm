@@ -123,7 +123,7 @@ func decomposeImportBlock(imp *hclsyntax.Block, ctx *moduleEvalCtx) (*Block, err
 	if err != nil {
 		return nil, fmt.Errorf("evaluate import id for %s.%s: %w", typeName, resName, err)
 	}
-	if idVal.isPending || idVal.ctyVal.Type() != cty.String {
+	if idVal.isPending || !isKnownNonNull(idVal.ctyVal) || idVal.ctyVal.Type() != cty.String {
 		return nil, fmt.Errorf("import id for %s.%s must evaluate to a static string", typeName, resName)
 	}
 	var deps []string
@@ -517,7 +517,7 @@ func applyLifecycleAttr(name string, expr hclsyntax.Expression, lc *Lifecycle, d
 // evalStaticBool 计算并检查表达式是否为静态布尔值。
 func evalStaticBool(expr hclsyntax.Expression, ctx *moduleEvalCtx) (bool, error) {
 	ev, err := evalExpr(expr, ctx)
-	if err != nil || ev.isPending || ev.ctyVal.Type() != cty.Bool {
+	if err != nil || ev.isPending || !isKnownNonNull(ev.ctyVal) || ev.ctyVal.Type() != cty.Bool {
 		return false, fmt.Errorf("must evaluate to a static boolean")
 	}
 	return ev.ctyVal.True(), nil
@@ -526,7 +526,7 @@ func evalStaticBool(expr hclsyntax.Expression, ctx *moduleEvalCtx) (bool, error)
 // evalStaticStringSlice 计算并检查表达式是否为静态字符串列表（如 ["ipv6_cidr"]）。
 func evalStaticStringSlice(expr hclsyntax.Expression, ctx *moduleEvalCtx) ([]string, error) {
 	ev, err := evalExpr(expr, ctx)
-	if err != nil || ev.isPending {
+	if err != nil || ev.isPending || !isKnownNonNull(ev.ctyVal) {
 		return nil, fmt.Errorf("must evaluate to a static list of strings")
 	}
 	if !ev.ctyVal.Type().IsTupleType() && !ev.ctyVal.Type().IsListType() {
@@ -536,8 +536,8 @@ func evalStaticStringSlice(expr hclsyntax.Expression, ctx *moduleEvalCtx) ([]str
 	it := ev.ctyVal.ElementIterator()
 	for it.Next() {
 		_, elem := it.Element()
-		if elem.Type() != cty.String {
-			return nil, fmt.Errorf("all elements must be strings")
+		if !isKnownNonNull(elem) || elem.Type() != cty.String {
+			return nil, fmt.Errorf("all elements must be non-null strings")
 		}
 		out = append(out, elem.AsString())
 	}
@@ -575,7 +575,7 @@ func normalizeIgnoreChangeItem(item hclsyntax.Expression, ctx *moduleEvalCtx) (s
 		return formatPathSegments(segs), nil
 	}
 	ev, err := evalExpr(item, ctx)
-	if err != nil || ev.isPending || ev.ctyVal.Type() != cty.String {
+	if err != nil || ev.isPending || !isKnownNonNull(ev.ctyVal) || ev.ctyVal.Type() != cty.String {
 		return "", fmt.Errorf("invalid ignore_changes item")
 	}
 	return ev.ctyVal.AsString(), nil

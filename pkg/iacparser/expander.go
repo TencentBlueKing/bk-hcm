@@ -267,7 +267,7 @@ func resolveModuleProviders(inherited map[providerKey]string, ctx *moduleEvalCtx
 	for _, p := range ctx.rawMod.providers {
 		plugin := p.Labels[0]
 		instVal, err := evalExpr(p.Body.Attributes["plugin_instance_id"].Expr, ctx)
-		if err != nil || instVal.isPending || instVal.ctyVal.Type() != cty.String {
+		if err != nil || instVal.isPending || !isKnownNonNull(instVal.ctyVal) || instVal.ctyVal.Type() != cty.String {
 			return nil, fmt.Errorf("provider %q plugin_instance_id must be a static string", plugin)
 		}
 		instanceID := instVal.ctyVal.AsString()
@@ -277,7 +277,7 @@ func resolveModuleProviders(inherited map[providerKey]string, ctx *moduleEvalCtx
 		alias := ""
 		if aliasAttr, hasAlias := p.Body.Attributes["alias"]; hasAlias {
 			aliasVal, err := evalExpr(aliasAttr.Expr, ctx)
-			if err != nil || aliasVal.isPending || aliasVal.ctyVal.Type() != cty.String {
+			if err != nil || aliasVal.isPending || !isKnownNonNull(aliasVal.ctyVal) || aliasVal.ctyVal.Type() != cty.String {
 				return nil, fmt.Errorf("provider %q alias must be a static string", plugin)
 			}
 			alias = aliasVal.ctyVal.AsString()
@@ -381,7 +381,7 @@ func (e *expander) expandOneModuleCall(mc *hclsyntax.Block, ctx *moduleEvalCtx, 
 
 	modName := mc.Labels[0]
 	srcVal, err := evalExpr(mc.Body.Attributes["source"].Expr, ctx)
-	if err != nil || srcVal.isPending || srcVal.ctyVal.Type() != cty.String {
+	if err != nil || srcVal.isPending || !isKnownNonNull(srcVal.ctyVal) || srcVal.ctyVal.Type() != cty.String {
 		return nil, nil, fmt.Errorf("module %q source must be a static string", modName)
 	}
 	srcPath := srcVal.ctyVal.AsString()
@@ -615,13 +615,16 @@ func expandCountInstances(expr hclsyntax.Expression, ctx *moduleEvalCtx) ([]inst
 	if ev.isPending {
 		return nil, fmt.Errorf("count must be statically evaluable in stage 1 and cannot depend on runtime attributes")
 	}
-	if ev.ctyVal.Type() != cty.Number {
-		return nil, fmt.Errorf("count must be a number")
+	if !isKnownNonNull(ev.ctyVal) || ev.ctyVal.Type() != cty.Number {
+		return nil, fmt.Errorf("count must be a non-null number")
 	}
 	bf := ev.ctyVal.AsBigFloat()
 	i64, acc := bf.Int64()
 	if acc != big.Exact || i64 < 0 {
 		return nil, fmt.Errorf("count must be a non-negative integer, got %s", bf.Text('f', -1))
+	}
+	if i64 > constant.MaxBlockIndex {
+		return nil, fmt.Errorf("count %d exceeds maximum limit of %d", i64, constant.MaxBlockIndex)
 	}
 	n := int(i64)
 	insts := make([]instanceDesc, n)
@@ -674,8 +677,8 @@ func extractForEachEntries(val cty.Value) (map[string]cty.Value, error) {
 		it := val.ElementIterator()
 		for it.Next() {
 			_, elem := it.Element()
-			if elem.Type() != cty.String {
-				return nil, fmt.Errorf("for_each set/list elements must be strings")
+			if !isKnownNonNull(elem) || elem.Type() != cty.String {
+				return nil, fmt.Errorf("for_each set/list elements must be non-null strings")
 			}
 			s := elem.AsString()
 			res[s] = elem

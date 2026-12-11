@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"net/url"
 
+	"github.com/hashicorp/hcl/v2/ext/tryfunc"
 	"github.com/zclconf/go-cty/cty"
 	"github.com/zclconf/go-cty/cty/function"
 	"github.com/zclconf/go-cty/cty/function/stdlib"
@@ -134,8 +135,8 @@ func registerTerraformExtFunctions(funcs map[string]function.Function) map[strin
 	funcs["toset"] = stdlib.MakeToFunc(cty.Set(cty.DynamicPseudoType))
 	funcs["tomap"] = stdlib.MakeToFunc(cty.Map(cty.DynamicPseudoType))
 	funcs["lookup"] = stdlib.LookupFunc
-	funcs["try"] = makeTryFunc()
-	funcs["can"] = makeCanFunc()
+	funcs["try"] = tryfunc.TryFunc
+	funcs["can"] = tryfunc.CanFunc
 	funcs["index"] = makeIndexFunc()
 	funcs["base64encode"] = makeStringTransformFunc(func(s string) (string, error) {
 		return base64.StdEncoding.EncodeToString([]byte(s)), nil
@@ -173,33 +174,6 @@ func makeLengthFunc() function.Function {
 				return stdlib.StrlenFunc.Call(args)
 			}
 			return stdlib.LengthFunc.Call(args)
-		},
-	})
-}
-
-// makeTryFunc 实现 try(expressions...) 函数，返回第一个求值成功的参数。
-func makeTryFunc() function.Function {
-	return function.New(&function.Spec{
-		VarParam: &function.Parameter{Name: "expressions", Type: cty.DynamicPseudoType, AllowNull: true},
-		Type: func(args []cty.Value) (cty.Type, error) {
-			if len(args) == 0 {
-				return cty.NilType, fmt.Errorf("try requires at least one argument")
-			}
-			return args[0].Type(), nil
-		},
-		Impl: func(args []cty.Value, retType cty.Type) (cty.Value, error) {
-			return args[0], nil
-		},
-	})
-}
-
-// makeCanFunc 实现 can(expression) 函数，判断参数表达式能否正常求值。
-func makeCanFunc() function.Function {
-	return function.New(&function.Spec{
-		Params: []function.Parameter{{Name: "expression", Type: cty.DynamicPseudoType, AllowNull: true}},
-		Type:   function.StaticReturnType(cty.Bool),
-		Impl: func(args []cty.Value, retType cty.Type) (cty.Value, error) {
-			return cty.BoolVal(args[0].IsKnown()), nil
 		},
 	})
 }

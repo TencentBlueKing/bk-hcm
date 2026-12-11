@@ -22,7 +22,6 @@ package iacparser
 import (
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 
 	"hcm/pkg/tools/maps"
@@ -469,6 +468,9 @@ func evalTemplateExpr(expr *hclsyntax.TemplateExpr, ctx *moduleEvalCtx) (*evalVa
 			if err != nil {
 				return nil, err
 			}
+			if !isKnownNonNull(strVal) {
+				return nil, fmt.Errorf("template interpolation value cannot be null or unknown")
+			}
 			sb.WriteString(strVal.AsString())
 		}
 		return &evalValue{ctyVal: cty.StringVal(sb.String())}, nil
@@ -488,8 +490,10 @@ func evalTemplateExpr(expr *hclsyntax.TemplateExpr, ctx *moduleEvalCtx) (*evalVa
 		if err != nil {
 			return nil, err
 		}
-		escaped := strings.TrimSuffix(strings.TrimPrefix(strconv.Quote(strVal.AsString()), "\""), "\"")
-		raw.WriteString(escaped)
+		if !isKnownNonNull(strVal) {
+			return nil, fmt.Errorf("template interpolation value cannot be null or unknown")
+		}
+		raw.WriteString(escapeHCLTemplateLiteral(strVal.AsString()))
 	}
 	return &evalValue{isPending: true, exprStr: "\"" + raw.String() + "\"", deps: deps}, nil
 }
@@ -505,6 +509,12 @@ func evalFunctionCallExpr(expr *hclsyntax.FunctionCallExpr, ctx *moduleEvalCtx) 
 	fn, ok := safeFunctions[expr.Name]
 	if !ok {
 		return nil, fmt.Errorf("unknown or unsupported function %q", expr.Name)
+	}
+	if expr.Name == "try" {
+		return evalTryCallExpr(expr, ctx)
+	}
+	if expr.Name == "can" {
+		return evalCanCallExpr(expr, ctx)
 	}
 	evalArgs := make([]*evalValue, 0, len(expr.Args))
 	anyPending := false
@@ -552,6 +562,69 @@ func evalFunctionCallExpr(expr *hclsyntax.FunctionCallExpr, ctx *moduleEvalCtx) 
 	}, nil
 }
 
+// evalTryCallExpr 处理 try(expr1, expr2, ...) 调用：
+// 按顺序逐个求值并忽略报错参数；遇到首个静态成功值时短路返回，
+// 若前面出现待决的动态参数则保留这些候选参数（直到首个静态兜底值为止）拼成 try(...) 留给阶段二求值。
+func evalTryCallExpr(expr *hclsyntax.FunctionCallExpr, ctx *moduleEvalCtx) (*evalValue, error) {
+	if len(expr.Args) == 0 {
+		return nil, fmt.Errorf("try requires at least one argument")
+	}
+	if expr.ExpandFinal {
+		return nil, fmt.Errorf("try does not support argument expansion (...)")
+	}
+	var pendingArgs []string
+	var deps []string
+	var lastErr error
+	for _, argExpr := range expr.Args {
+		ev, err := evalExpr(argExpr, ctx)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if !ev.isPending {
+			if len(pendingArgs) == 0 {
+				return ev, nil
+			}
+			lit, err := ctyValueToHCLString(ev.ctyVal)
+			if err != nil {
+				return nil, err
+			}
+			pendingArgs = append(pendingArgs, lit)
+			break
+		}
+		pendingArgs = append(pendingArgs, ev.exprStr)
+		deps = append(deps, ev.deps...)
+	}
+	if len(pendingArgs) == 0 {
+		return nil, fmt.Errorf("no expression succeeded in try(): %w", lastErr)
+	}
+	return &evalValue{
+		isPending: true,
+		exprStr:   fmt.Sprintf("try(%s)", strings.Join(pendingArgs, ", ")),
+		deps:      deps,
+	}, nil
+}
+
+// evalCanCallExpr 处理 can(expr) 调用：
+// 参数报错时返回静态 false，静态求值成功时返回静态 true，包含动态引用时保留为 can(...) 留给阶段二判断。
+func evalCanCallExpr(expr *hclsyntax.FunctionCallExpr, ctx *moduleEvalCtx) (*evalValue, error) {
+	if len(expr.Args) != 1 || expr.ExpandFinal {
+		return nil, fmt.Errorf("can requires exactly one argument")
+	}
+	ev, err := evalExpr(expr.Args[0], ctx)
+	if err != nil {
+		return &evalValue{ctyVal: cty.False}, nil
+	}
+	if !ev.isPending {
+		return &evalValue{ctyVal: cty.True}, nil
+	}
+	return &evalValue{
+		isPending: true,
+		exprStr:   fmt.Sprintf("can(%s)", ev.exprStr),
+		deps:      ev.deps,
+	}, nil
+}
+
 // callStaticFunction 在所有参数都是静态值时，处理可变参数展开（...）和类型转换并直接调用函数。
 func callStaticFunction(expr *hclsyntax.FunctionCallExpr, fn function.Function, evalArgs []*evalValue) (
 	*evalValue, error) {
@@ -562,6 +635,10 @@ func callStaticFunction(expr *hclsyntax.FunctionCallExpr, fn function.Function, 
 			return nil, fmt.Errorf("argument %d has no static cty value", i)
 		}
 		if expr.ExpandFinal && i == len(evalArgs)-1 {
+			if !isKnownNonNull(ev.ctyVal) ||
+				(!ev.ctyVal.Type().IsTupleType() && !ev.ctyVal.Type().IsListType() && !ev.ctyVal.Type().IsSetType()) {
+				return nil, fmt.Errorf("expanded argument %d must be a known non-null list, tuple, or set", i)
+			}
 			it := ev.ctyVal.ElementIterator()
 			for it.Next() {
 				_, elem := it.Element()
@@ -667,7 +744,7 @@ func evalObjectConsExpr(expr *hclsyntax.ObjectConsExpr, ctx *moduleEvalCtx) (*ev
 	for _, k := range keys {
 		ev := valMap[k]
 		if ev.isPending {
-			parts = append(parts, fmt.Sprintf("%s = %s", strconv.Quote(k), ev.exprStr))
+			parts = append(parts, fmt.Sprintf("%s = %s", quoteHCLString(k), ev.exprStr))
 			deps = append(deps, ev.deps...)
 			continue
 		}
@@ -675,7 +752,7 @@ func evalObjectConsExpr(expr *hclsyntax.ObjectConsExpr, ctx *moduleEvalCtx) (*ev
 		if err != nil {
 			return nil, err
 		}
-		parts = append(parts, fmt.Sprintf("%s = %s", strconv.Quote(k), lit))
+		parts = append(parts, fmt.Sprintf("%s = %s", quoteHCLString(k), lit))
 	}
 	return &evalValue{isPending: true, exprStr: "{" + strings.Join(parts, ", ") + "}", deps: deps}, nil
 }
@@ -695,7 +772,7 @@ func evalObjectItemKey(keyExpr hclsyntax.Expression, ctx *moduleEvalCtx) (string
 		keyExpr = okExpr.Wrapped
 	}
 	kv, err := evalExpr(keyExpr, ctx)
-	if err != nil || kv.isPending || kv.ctyVal.Type() != cty.String {
+	if err != nil || kv.isPending || !isKnownNonNull(kv.ctyVal) || kv.ctyVal.Type() != cty.String {
 		return "", fmt.Errorf("object key must evaluate to a static string")
 	}
 	return kv.ctyVal.AsString(), nil
@@ -728,7 +805,7 @@ func evalBinaryOpExpr(expr *hclsyntax.BinaryOpExpr, ctx *moduleEvalCtx) (*evalVa
 	}
 	opSym := binaryOpSymbol(expr.Op)
 	deps := append(append([]string{}, lhs.deps...), rhs.deps...)
-	return &evalValue{isPending: true, exprStr: fmt.Sprintf("%s %s %s", lStr, opSym, rStr), deps: deps}, nil
+	return &evalValue{isPending: true, exprStr: fmt.Sprintf("(%s %s %s)", lStr, opSym, rStr), deps: deps}, nil
 }
 
 // evalUnaryOpExpr 处理一元运算表达式（如取负 -x 或取反 !flag）。
@@ -749,7 +826,7 @@ func evalUnaryOpExpr(expr *hclsyntax.UnaryOpExpr, ctx *moduleEvalCtx) (*evalValu
 	if expr.Op == hclsyntax.OpLogicalNot {
 		sym = "!"
 	}
-	return &evalValue{isPending: true, exprStr: sym + val.exprStr, deps: val.deps}, nil
+	return &evalValue{isPending: true, exprStr: fmt.Sprintf("(%s%s)", sym, val.exprStr), deps: val.deps}, nil
 }
 
 // evalConditionalExpr 处理三元表达式 cond ? trueExpr : falseExpr。
@@ -760,7 +837,10 @@ func evalConditionalExpr(expr *hclsyntax.ConditionalExpr, ctx *moduleEvalCtx) (*
 	if err != nil {
 		return nil, err
 	}
-	if !cond.isPending && cond.ctyVal.Type() == cty.Bool {
+	if !cond.isPending {
+		if !isKnownNonNull(cond.ctyVal) || cond.ctyVal.Type() != cty.Bool {
+			return nil, fmt.Errorf("condition must evaluate to a known non-null boolean")
+		}
 		if cond.ctyVal.True() {
 			return evalExpr(expr.TrueResult, ctx)
 		}
@@ -790,7 +870,7 @@ func evalConditionalExpr(expr *hclsyntax.ConditionalExpr, ctx *moduleEvalCtx) (*
 	deps = append(deps, cond.deps...)
 	deps = append(deps, tVal.deps...)
 	deps = append(deps, fVal.deps...)
-	return &evalValue{isPending: true, exprStr: fmt.Sprintf("%s ? %s : %s", cStr, tStr, fStr), deps: deps}, nil
+	return &evalValue{isPending: true, exprStr: fmt.Sprintf("(%s ? %s : %s)", cStr, tStr, fStr), deps: deps}, nil
 }
 
 // evalGeneralIndexExpr 处理非引用链形式的下标访问，比如 ["a", "b"][0]。
@@ -804,10 +884,14 @@ func evalGeneralIndexExpr(expr *hclsyntax.IndexExpr, ctx *moduleEvalCtx) (*evalV
 		return nil, err
 	}
 	if !coll.isPending && !key.isPending {
-		if !coll.ctyVal.HasIndex(key.ctyVal).True() {
-			return nil, fmt.Errorf("index not found in collection")
+		if !isKnownNonNull(coll.ctyVal) || !isKnownNonNull(key.ctyVal) {
+			return nil, fmt.Errorf("index collection and key cannot be null or unknown")
 		}
-		return &evalValue{ctyVal: coll.ctyVal.Index(key.ctyVal)}, nil
+		next, diags := (hcl.TraverseIndex{Key: key.ctyVal}).TraversalStep(coll.ctyVal)
+		if diags.HasErrors() {
+			return nil, fmt.Errorf("index expression failed: %s", diags.Error())
+		}
+		return &evalValue{ctyVal: next}, nil
 	}
 	cStr, err := evalValToExprStr(coll)
 	if err != nil {

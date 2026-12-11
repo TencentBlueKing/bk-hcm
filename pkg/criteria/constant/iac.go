@@ -23,6 +23,8 @@ package constant
 const (
 	// MaxModuleDepth 子模块最大嵌套层数，防止循环引用或嵌套过深导致栈溢出。
 	MaxModuleDepth = 16
+	// MaxBlockIndex 多实例下标与 count 展开数量上限，防止异常大下标导致内存耗尽。
+	MaxBlockIndex = 10000
 	// RootModuleKey 根模块在 ParseReq.Modules 中的固定 key。
 	RootModuleKey = "."
 )

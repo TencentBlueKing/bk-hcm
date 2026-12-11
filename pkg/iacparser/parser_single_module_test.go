@@ -21,6 +21,7 @@ package iacparser
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 
 	"hcm/pkg/criteria/enumor"
@@ -567,4 +568,143 @@ func TestGoToCtyAndCtyToGo(t *testing.T) {
 	nullLit, err := ctyValueToHCLString(cty.NullVal(cty.String))
 	assert.NoError(t, err)
 	assert.Equal(t, "null", nullLit)
+
+	// NaN / Inf 非有限浮点数必须返回 error，不能传进 cty.NumberFloatVal 触发 panic
+	for _, badFloat := range []any{math.NaN(), math.Inf(1), math.Inf(-1), float32(math.NaN()), float32(math.Inf(1))} {
+		_, convErr := goToCty(badFloat)
+		assert.Error(t, convErr)
+	}
+}
+
+// TestParser_TemplateEscapingAndOperatorPrecedence 测试阶段一到阶段二的模板字面量转义（${ / %{）以及复合表达式括号优先级。
+func TestParser_TemplateEscapingAndOperatorPrecedence(t *testing.T) {
+	tf := `
+provider "tencentcloud" { plugin_instance_id = "001" }
+variable "tmpl" {}
+resource "tencentcloud_vpc" "main" { name = "v" }
+locals {
+  sum  = tencentcloud_vpc.main.port + 1
+  base = tencentcloud_vpc.main.is_prod ? 100 : 10
+}
+resource "tencentcloud_instance" "web" {
+  user_data = "echo $${HOME} %%{if} ${tencentcloud_vpc.main.id}"
+  from_var  = "${var.tmpl}-${tencentcloud_vpc.main.id}"
+  joined    = join(" ", [var.tmpl, tencentcloud_vpc.main.id])
+  port      = local.sum * 2
+  neg_port  = -local.sum
+  val       = local.base + 1
+}
+`
+	parser := NewParser()
+	res, err := parser.Parse(&ParseReq{
+		Modules: map[string]map[string][]byte{".": {"main.tf": []byte(tf)}},
+		Vars:    map[string]any{"tmpl": "${HOME} %{for}"},
+	})
+	assert.NoError(t, err)
+	web := res.Blocks[1]
+
+	out, err := parser.EvalBlock(&EvalReq{
+		Config:       web.Config,
+		PendingExprs: web.PendingExprs,
+		DependencyStates: map[string]map[string]any{
+			"tencentcloud_vpc.main": {"id": "vpc-123", "port": 80, "is_prod": true},
+		},
+	})
+	assert.NoError(t, err)
+	assert.Equal(t, "echo ${HOME} %{if} vpc-123", out["user_data"])
+	assert.Equal(t, "${HOME} %{for}-vpc-123", out["from_var"])
+	assert.Equal(t, "${HOME} %{for} vpc-123", out["joined"])
+	assert.Equal(t, int64(162), out["port"])
+	assert.Equal(t, int64(-81), out["neg_port"])
+	assert.Equal(t, int64(101), out["val"])
+}
+
+// TestParser_TryAndCanFunctions 测试 try() 和 can() 在阶段一静态求值与阶段二动态求值下的错误捕获与兜底行为。
+func TestParser_TryAndCanFunctions(t *testing.T) {
+	tf := `
+provider "tencentcloud" { plugin_instance_id = "001" }
+variable "cfg" { default = {} }
+resource "tencentcloud_vpc" "main" { name = "v" }
+resource "tencentcloud_subnet" "app" {
+  static_try  = try(var.cfg.missing, tonumber("abc"), "fallback")
+  static_can1 = can(var.cfg.missing)
+  static_can2 = can(tonumber("42"))
+  dyn_try     = try(tencentcloud_vpc.main.backup_cidr, "10.0.0.0/16")
+  dyn_can     = can(tencentcloud_vpc.main.backup_cidr)
+}
+`
+	parser := NewParser()
+	res, err := parser.Parse(&ParseReq{
+		Modules: map[string]map[string][]byte{".": {"main.tf": []byte(tf)}},
+	})
+	assert.NoError(t, err)
+	sub := res.Blocks[1]
+	assert.Equal(t, "fallback", sub.Config["static_try"])
+	assert.Equal(t, false, sub.Config["static_can1"])
+	assert.Equal(t, true, sub.Config["static_can2"])
+
+	// 阶段二上游缺少 backup_cidr 时，try 走兜底值、can 返回 false
+	outMissing, err := parser.EvalBlock(&EvalReq{
+		Config:           sub.Config,
+		PendingExprs:     sub.PendingExprs,
+		DependencyStates: map[string]map[string]any{"tencentcloud_vpc.main": {"id": "vpc-1"}},
+	})
+	assert.NoError(t, err)
+	assert.Equal(t, "10.0.0.0/16", outMissing["dyn_try"])
+	assert.Equal(t, false, outMissing["dyn_can"])
+
+	// 阶段二上游存在 backup_cidr 时，try 返回实际值、can 返回 true
+	outPresent, err := parser.EvalBlock(&EvalReq{
+		Config:           sub.Config,
+		PendingExprs:     sub.PendingExprs,
+		DependencyStates: map[string]map[string]any{"tencentcloud_vpc.main": {"backup_cidr": "10.1.0.0/16"}},
+	})
+	assert.NoError(t, err)
+	assert.Equal(t, "10.1.0.0/16", outPresent["dyn_try"])
+	assert.Equal(t, true, outPresent["dyn_can"])
+
+	// try 所有参数均报错时应返回 error
+	allFailTF := "provider \"tencentcloud\" { plugin_instance_id = \"001\" }\nresource \"tencentcloud_vpc\" \"a\" { name = try(tonumber(\"x\"), tonumber(\"y\")) }"
+	_, err = parser.Parse(&ParseReq{Modules: map[string]map[string][]byte{".": {"main.tf": []byte(allFailTF)}}})
+	assert.Error(t, err)
+}
+
+// TestParser_Parse_NullAndBoundaryGuards 测试各类 cty null 值与非法下标/超大 count 场景均安全返回 error 而不 panic。
+func TestParser_Parse_NullAndBoundaryGuards(t *testing.T) {
+	var nilStr *string
+	var nilBool *bool
+	var nilInt *int64
+	baseVars := map[string]any{"ns": nilStr, "nb": nilBool, "ni": nilInt}
+	hdr := "provider \"tencentcloud\" { plugin_instance_id = \"001\" }\nvariable \"ns\" {}\nvariable \"nb\" {}\nvariable \"ni\" {}\n"
+
+	testCases := []struct {
+		name string
+		tf   string
+	}{
+		{name: "null in static template", tf: hdr + `resource "tencentcloud_vpc" "a" { name = "pre-${var.ns}" }`},
+		{name: "null in pending template", tf: hdr + `resource "tencentcloud_vpc" "b" { name = "v" }
+resource "tencentcloud_vpc" "a" { name = "${var.ns}-${tencentcloud_vpc.b.id}" }`},
+		{name: "null dynamic object key", tf: hdr + `resource "tencentcloud_vpc" "a" { tags = { (var.ns) = "v" } }`},
+		{name: "null conditional expr", tf: hdr + `resource "tencentcloud_vpc" "a" { name = var.nb ? "a" : "b" }`},
+		{name: "null count", tf: hdr + `resource "tencentcloud_vpc" "a" { count = var.ni }`},
+		{name: "excessive count", tf: hdr + `resource "tencentcloud_vpc" "a" { count = 100001 }`},
+		{name: "null element in for_each", tf: hdr + `resource "tencentcloud_vpc" "a" { for_each = [var.ns] }`},
+		{name: "null import id", tf: hdr + `import { to = tencentcloud_vpc.a
+id = var.ns }`},
+		{name: "null lifecycle bool", tf: hdr + `resource "tencentcloud_vpc" "a" { lifecycle { prevent_destroy = var.nb } }`},
+		{name: "null in lifecycle recompute", tf: hdr + `resource "tencentcloud_vpc" "a" { lifecycle { recompute = [var.ns] } }`},
+		{name: "index on non-collection", tf: hdr + `resource "tencentcloud_vpc" "a" { name = (123)[0] }`},
+	}
+
+	parser := NewParser()
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := parser.Parse(&ParseReq{
+				Modules: map[string]map[string][]byte{".": {"main.tf": []byte(tc.tf)}},
+				Vars:    baseVars,
+			})
+			assert.Error(t, err)
+			assert.Nil(t, res)
+		})
+	}
 }

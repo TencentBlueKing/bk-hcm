@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 
+	"hcm/pkg/criteria/constant"
 	cvt "hcm/pkg/tools/converter"
 	"hcm/pkg/tools/maps"
 
@@ -99,7 +100,10 @@ func buildDepStateEvalContext(depStates map[string]map[string]any) (*hcl.EvalCon
 			return nil, fmt.Errorf("convert state for %q: %w", blockID, err)
 		}
 		// 3. 顺着切出来的地址段 segs 一层层挂进 root 树中
-		root = insertIntoStateTree(root, segs, stateCty)
+		root, err = insertIntoStateTree(root, segs, stateCty)
+		if err != nil {
+			return nil, fmt.Errorf("invalid block_id %q in dependency_states: %w", blockID, err)
+		}
 	}
 
 	// 4. 把 root 树第一层的每个分支（如 "module"、"data"、"tencentcloud_vpc"）转成嵌套的 cty.Object / cty.Tuple 放入 Variables
@@ -114,7 +118,7 @@ func buildDepStateEvalContext(depStates map[string]map[string]any) (*hcl.EvalCon
 }
 
 // insertIntoStateTree 按地址段把单个节点的 state 插入前缀树中，并返回根节点。
-func insertIntoStateTree(root *stateTreeNode, segs []addrSegment, leaf cty.Value) *stateTreeNode {
+func insertIntoStateTree(root *stateTreeNode, segs []addrSegment, leaf cty.Value) (*stateTreeNode, error) {
 	cur := root
 	for _, seg := range segs {
 		next, ok := cur.children[seg.Name]
@@ -125,6 +129,10 @@ func insertIntoStateTree(root *stateTreeNode, segs []addrSegment, leaf cty.Value
 		cur = next
 		for _, idx := range seg.Indices {
 			if idx.IsInt {
+				if idx.IntVal < 0 || idx.IntVal >= constant.MaxBlockIndex {
+					return nil, fmt.Errorf("index %d out of allowed range [0, %d)",
+						idx.IntVal, constant.MaxBlockIndex)
+				}
 				for len(cur.elemList) <= idx.IntVal {
 					cur.elemList = append(cur.elemList, newStateTreeNode())
 				}
@@ -140,7 +148,7 @@ func insertIntoStateTree(root *stateTreeNode, segs []addrSegment, leaf cty.Value
 		}
 	}
 	cur.leafVal = cvt.ValToPtr(leaf)
-	return root
+	return root, nil
 }
 
 // stateTreeToCtyValue 把前缀树递归转成 cty.Object 或 cty.Tuple。

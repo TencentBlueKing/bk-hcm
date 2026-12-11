@@ -100,9 +100,9 @@ func goNumericToCty(val any) (cty.Value, error) {
 	case uint64:
 		return cty.NumberUIntVal(v), nil
 	case float32:
-		return goFloat64ToCty(float64(v)), nil
+		return goFloat64ToCty(float64(v))
 	case float64:
-		return goFloat64ToCty(v), nil
+		return goFloat64ToCty(v)
 	case json.Number:
 		if i64, err := v.Int64(); err == nil {
 			return cty.NumberIntVal(i64), nil
@@ -113,16 +113,38 @@ func goNumericToCty(val any) (cty.Value, error) {
 	}
 }
 
-// goFloat64ToCty 把 float64 转成 cty.Number。
+// goFloat64ToCty 把 float64 转成 cty.Number，拦截 NaN 和 Inf 避免底层 big.NewFloat panic 或产出非法 HCL。
 // JSON 反序列化到 any 时数字默认是 float64（比如业务 ID 213 会变成 float64(213)），
 // 这里如果发现没有小数部分且在 int64 范围内，就转回整数，避免拼字符串时带出小数点。
 // 注意 float64(math.MaxInt64) 会进位成 2^63 导致 int64 溢出，所以上界要用小于号。
-func goFloat64ToCty(v float64) cty.Value {
-	if !math.IsNaN(v) && !math.IsInf(v, 0) && math.Trunc(v) == v &&
-		v >= float64(math.MinInt64) && v < float64(math.MaxInt64) {
-		return cty.NumberIntVal(int64(v))
+func goFloat64ToCty(v float64) (cty.Value, error) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return cty.NilVal, fmt.Errorf("unsupported non-finite float value: %v", v)
 	}
-	return cty.NumberFloatVal(v)
+	if math.Trunc(v) == v && v >= float64(math.MinInt64) && v < float64(math.MaxInt64) {
+		return cty.NumberIntVal(int64(v)), nil
+	}
+	return cty.NumberFloatVal(v), nil
+}
+
+// isKnownNonNull 判断 cty.Value 是否为已知且非 null 的值，避免调用 AsString/True/AsBigFloat 等方法时 panic。
+func isKnownNonNull(val cty.Value) bool {
+	return val != cty.NilVal && val.IsKnown() && !val.IsNull()
+}
+
+var hclTemplateEscaper = strings.NewReplacer("${", "$${", "%{", "%%{")
+
+// escapeHCLTemplateLiteral 把普通字符串转义成可放入 HCL 双引号模板内的片段：
+// 先用 strconv.Quote 转义引号、反斜杠和控制字符，再将 ${ 和 %{ 转义为 $${ 和 %%{，防止阶段二被重新解析为插值或指令。
+func escapeHCLTemplateLiteral(s string) string {
+	quoted := strconv.Quote(s)
+	inner := strings.TrimSuffix(strings.TrimPrefix(quoted, "\""), "\"")
+	return hclTemplateEscaper.Replace(inner)
+}
+
+// quoteHCLString 把普通字符串格式化为带双引号的 HCL 字面量字符串（转义 ${ 和 %{）。
+func quoteHCLString(s string) string {
+	return "\"" + escapeHCLTemplateLiteral(s) + "\""
 }
 
 // goCollectionToCty 把 Go 切片或 map 转成 cty.Tuple 或 cty.Object。
@@ -293,7 +315,7 @@ func ctyValueToHCLString(val cty.Value) (string, error) {
 	ty := val.Type()
 	switch {
 	case ty == cty.String:
-		return strconv.Quote(val.AsString()), nil
+		return quoteHCLString(val.AsString()), nil
 	case ty == cty.Bool:
 		if val.True() {
 			return "true", nil
@@ -343,7 +365,7 @@ func ctyMapToHCLString(val cty.Value) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		parts = append(parts, fmt.Sprintf("%s = %s", strconv.Quote(k), s))
+		parts = append(parts, fmt.Sprintf("%s = %s", quoteHCLString(k), s))
 	}
 	return "{" + strings.Join(parts, ", ") + "}", nil
 }

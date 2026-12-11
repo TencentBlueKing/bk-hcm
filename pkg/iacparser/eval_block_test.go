@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/zclconf/go-cty/cty"
 )
 
 // buildHostEvalReq 构造 bkcmdb_host 节点的 EvalBlock 测试请求。
@@ -279,7 +280,33 @@ func TestParser_EvalBlock_ValidationAndPathErrors(t *testing.T) {
 			},
 			errContains: "expected slice",
 		},
+		{
+			name: "negative index in DependencyStates rejected without panic",
+			req: &EvalReq{
+				Config:           map[string]any{},
+				PendingExprs:     map[string]string{"vpc_id": "tencentcloud_vpc.main[0].id"},
+				DependencyStates: map[string]map[string]any{"tencentcloud_vpc.main[-1]": {"id": "vpc-1"}},
+			},
+			errContains: "invalid address",
+		},
+		{
+			name: "excessive index in DependencyStates rejected without OOM",
+			req: &EvalReq{
+				Config:           map[string]any{},
+				PendingExprs:     map[string]string{"vpc_id": "tencentcloud_vpc.main[0].id"},
+				DependencyStates: map[string]map[string]any{"tencentcloud_vpc.main[100000000]": {"id": "vpc-1"}},
+			},
+			errContains: "out of allowed range",
+		},
 	}
+
+	// 直接验证 insertIntoStateTree 自身也拦截负数下标，防止内部调用误传触发 panic
+	_, directErr := insertIntoStateTree(newStateTreeNode(), []addrSegment{
+		{Name: "tencentcloud_vpc"},
+		{Name: "main", Indices: []segmentIndex{{IsInt: true, IntVal: -1}}},
+	}, cty.EmptyObjectVal)
+	assert.Error(t, directErr)
+	assert.Contains(t, directErr.Error(), "out of allowed range")
 
 	parser := NewParser()
 	for _, tc := range testCases {
