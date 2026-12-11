@@ -1,4 +1,4 @@
-import { ref, computed, watch, Ref, inject } from 'vue';
+import { ref, computed, watch, Ref, inject, nextTick } from 'vue';
 import { useLoadBalancerStore } from '@/store';
 import { ResourceTypeEnum, TARGET_GROUP_PROTOCOLS, VendorEnum } from '@/common/constant';
 import { TargetGroupOperationScene } from '@/constants';
@@ -8,6 +8,7 @@ import AccountSelector from '@/components/account-selector/index-new.vue';
 import RegionSelector from '@/views/service/service-apply/components/common/region-selector.vue';
 import RegionVpcSelector from '@/views/service/service-apply/components/common/RegionVpcSelector';
 import RsConfigTable from '../RsConfigTable';
+import { scrollToFirstFormError } from '../RsConfigTable/rs-utils';
 
 const { Option } = Select;
 
@@ -199,6 +200,16 @@ export default (formData: any, updateCount: Ref<number>, isEdit: Ref<boolean>, l
           vpcId={curVpcId.value}
           port={formData.port}
           lbDetail={lbDetail.value}
+          maxHeight='calc(100vh - 480px)'
+          validatePortFields={(fields?: string[], scrollOnError?: boolean) => {
+            nextTick(() => {
+              formRef.value?.validate(fields).catch(() => {
+                if (scrollOnError) {
+                  nextTick(() => scrollToFirstFormError(formRef.value));
+                }
+              });
+            });
+          }}
         />
       ),
     },
