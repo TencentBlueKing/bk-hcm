@@ -36,6 +36,7 @@ func InitDiskService(c *capability.Capability) {
 	h := rest.NewHandler()
 
 	h.Add("ListDisk", http.MethodPost, "/disks/list", svc.ListDisk)
+	h.Add("ListDiskExt", http.MethodPost, "/vendors/{vendor}/disks/list", svc.ListDiskExt)
 
 	h.Add("AttachDisk", http.MethodPost, "/disks/attach", svc.AttachDisk)
 	h.Add("DetachDisk", http.MethodPost, "/disks/detach", svc.DetachDisk)
@@ -54,6 +55,7 @@ func InitDiskService(c *capability.Capability) {
 
 	// disk apis in biz
 	h.Add("ListBizDisk", http.MethodPost, "/bizs/{bk_biz_id}/disks/list", svc.ListBizDisk)
+	h.Add("ListBizDiskExt", http.MethodPost, "/bizs/{bk_biz_id}/vendors/{vendor}/disks/list", svc.ListBizDiskExt)
 	h.Add("ListBizRelWithCvm", http.MethodPost, "/bizs/{bk_biz_id}/disk_cvm_rels/with/cvms/list", svc.ListBizRelWithCvm)
 	h.Add("ListBizDiskExtByCvmID", http.MethodGet, "/bizs/{bk_biz_id}/vendors/{vendor}/disks/cvms/{cvm_id}",
 		svc.ListBizDiskExtByCvmID)

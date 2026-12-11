@@ -36,6 +36,19 @@ type DiskListResult struct {
 	Details []*DiskResult `json:"details"`
 }
 
+// DiskExtResult ...
+type DiskExtResult[T coredisk.Extension] struct {
+	*coredisk.Disk[T] `json:",inline"`
+	InstanceType      string `json:"instance_type,omitempty"`
+	InstanceID        string `json:"instance_id,omitempty"`
+}
+
+// DiskExtListResult ...
+type DiskExtListResult[T coredisk.Extension] struct {
+	Count   uint64              `json:"count,omitempty"`
+	Details []*DiskExtResult[T] `json:"details"`
+}
+
 // TCloudDiskExtResult ...
 type TCloudDiskExtResult struct {
 	*coredisk.Disk[coredisk.TCloudExtension] `json:",inline"`
