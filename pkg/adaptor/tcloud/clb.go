@@ -77,7 +77,12 @@ func (t *TCloudImpl) ListLoadBalancerWithCount(kt *kit.Kit, opt *typelb.TCloudLi
 		req.Offset = common.Int64Ptr(int64(opt.Page.Offset))
 		req.Limit = common.Int64Ptr(int64(opt.Page.Limit))
 	}
+	// 腾讯云默认按 CreateTime 排序，同秒创建会重值，Offset 分页会重复或漏拉。
+	// 未指定排序时按 LoadBalancerName 排序，名称有索引且同一账号下唯一。
 	req.OrderBy = (*string)(opt.OrderBy)
+	if opt.OrderBy == nil {
+		req.OrderBy = cvt.ValToPtr(string(typelb.TCloudOrderByLoadBalancerName))
+	}
 	req.OrderType = opt.OrderType
 
 	for k, v := range opt.TagFilters {

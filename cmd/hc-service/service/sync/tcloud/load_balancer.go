@@ -179,13 +179,13 @@ func (hd *lbHandler) Next(kt *kit.Kit) ([]typeclb.TCloudClb, error) {
 
 // buildListOpt 构造云上负载均衡查询参数，分页查询与指定ID查询共用
 func (hd *lbHandler) buildListOpt(page *typecore.TCloudPage, cloudIDs []string) *typeclb.TCloudListOption {
-
+	// 按 LoadBalancerName 排序，避免 CreateTime 重值导致分页漂移，并命中名称索引
 	return &typeclb.TCloudListOption{
 		Region:     hd.request.Region,
 		CloudIDs:   cloudIDs,
 		Page:       page,
 		OrderType:  cvt.ValToPtr(typeclb.TCloudCLBOrderAscending),
-		OrderBy:    cvt.ValToPtr(typeclb.TCloudOrderByCreateTime),
+		OrderBy:    cvt.ValToPtr(typeclb.TCloudOrderByLoadBalancerName),
 		TagFilters: hd.request.TagFilters,
 	}
 }
