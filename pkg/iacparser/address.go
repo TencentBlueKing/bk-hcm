@@ -22,7 +22,6 @@ package iacparser
 import (
 	"fmt"
 	"math/big"
-	"strconv"
 	"strings"
 
 	"hcm/pkg/criteria/enumor"
@@ -39,15 +38,12 @@ type segmentIndex struct {
 	StrVal string
 }
 
-// String 把单个下标还原成 "[0]"、"[\"gz\"]" 或 "[*]"。
+// String 把单个下标还原成 "[0]" 或 "[\"gz\"]"（按 HCL 字符串字面量转义，避免 "*" 误变 splat 或 "${" 误变插值）。
 func (idx segmentIndex) String() string {
 	if idx.IsInt {
 		return fmt.Sprintf("[%d]", idx.IntVal)
 	}
-	if idx.StrVal == "*" {
-		return "[*]"
-	}
-	return fmt.Sprintf("[%s]", strconv.Quote(idx.StrVal))
+	return fmt.Sprintf("[%s]", quoteHCLString(idx.StrVal))
 }
 
 // addrSegment 表示点号分隔地址中的一段，包含名字和可选的方括号下标列表。

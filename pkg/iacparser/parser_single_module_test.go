@@ -28,6 +28,7 @@ import (
 	cvt "hcm/pkg/tools/converter"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zclconf/go-cty/cty"
 )
 
@@ -705,6 +706,375 @@ id = var.ns }`},
 			})
 			assert.Error(t, err)
 			assert.Nil(t, res)
+		})
+	}
+}
+
+// TestParser_ForExpr_StaticCollections 测试阶段一纯静态集合上的列表/对象/分组/过滤/嵌套 for 表达式，以及在 for_each 中的使用。
+func TestParser_ForExpr_StaticCollections(t *testing.T) {
+	tf := `
+variable "names" {
+  default = ["web", "api", "job"]
+}
+variable "items" {
+  default = [
+    { name = "a", env = "prod", cidr = "10.0.1.0/24", enable = true },
+    { name = "b", env = "prod", cidr = "10.0.2.0/24", enable = false },
+    { name = "c", env = "dev",  cidr = "10.0.3.0/24", enable = true },
+  ]
+}
+variable "tag_map" {
+  default = { env = "prod", owner = "ops" }
+}
+provider "tencentcloud" { plugin_instance_id = "p-01" }
+
+resource "tencentcloud_vpc" "summary" {
+  upper_names    = [for s in var.names : upper(s)]
+  indexed_names  = [for i, s in var.names : "${i}-${s}" if i > 0]
+  enabled_cidrs  = { for it in var.items : it.name => it.cidr if it.enable }
+  grouped_by_env = { for it in var.items : it.env => it.name... }
+  tag_pairs      = [for k, v in var.tag_map : "${k}=${v}"]
+  num_key_map    = { for i, s in var.names : i => s }
+  empty_tuple    = [for it in var.items : it.name if it.env == "none"]
+  empty_obj      = { for it in var.items : it.name => it.cidr if it.env == "none" }
+  nested_shadow  = [for x in ["a", "b"] : [for x in [1, 2] : "${x}"]]
+  nested_capture = [for p in ["x", "y"] : [for n in [1, 2] : "${p}${n}"]]
+  rel_attr       = { for it in var.items : it.name => it }.a.cidr
+  indexed_elem   = [for it in var.items : it][2].name
+  special_keys   = [for m in [{ "*" = 1, "$${a}" = 2 }] : [m["*"], m["$${a}"]]]
+}
+
+resource "tencentcloud_subnet" "by_for" {
+  for_each   = { for it in var.items : it.name => it if it.enable }
+  name       = each.key
+  cidr_block = each.value.cidr
+}
+`
+	parser := NewParser()
+	res, err := parser.Parse(&ParseReq{
+		Modules: map[string]map[string][]byte{".": {"main.tf": []byte(tf)}},
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Blocks, 3)
+
+	blkMap := make(map[string]*Block, len(res.Blocks))
+	for _, b := range res.Blocks {
+		blkMap[b.BlockID] = b
+	}
+
+	summary := blkMap["tencentcloud_vpc.summary"]
+	require.NotNil(t, summary)
+	assert.Nil(t, summary.PendingExprs)
+	assert.Equal(t, []any{"WEB", "API", "JOB"}, summary.Config["upper_names"])
+	assert.Equal(t, []any{"1-api", "2-job"}, summary.Config["indexed_names"])
+	assert.Equal(t, map[string]any{"a": "10.0.1.0/24", "c": "10.0.3.0/24"}, summary.Config["enabled_cidrs"])
+	assert.Equal(t, map[string]any{
+		"dev":  []any{"c"},
+		"prod": []any{"a", "b"},
+	}, summary.Config["grouped_by_env"])
+	assert.Equal(t, []any{"env=prod", "owner=ops"}, summary.Config["tag_pairs"])
+	assert.Equal(t, map[string]any{"0": "web", "1": "api", "2": "job"}, summary.Config["num_key_map"])
+	assert.Equal(t, []any{}, summary.Config["empty_tuple"])
+	assert.Equal(t, map[string]any{}, summary.Config["empty_obj"])
+	assert.Equal(t, []any{[]any{int64(1), int64(2)}, []any{int64(1), int64(2)}}, summary.Config["nested_shadow"])
+	assert.Equal(t, []any{[]any{"x1", "x2"}, []any{"y1", "y2"}}, summary.Config["nested_capture"])
+	assert.Equal(t, "10.0.1.0/24", summary.Config["rel_attr"])
+	assert.Equal(t, "c", summary.Config["indexed_elem"])
+	assert.Equal(t, []any{[]any{int64(1), int64(2)}}, summary.Config["special_keys"])
+
+	subA := blkMap[`tencentcloud_subnet.by_for["a"]`]
+	subC := blkMap[`tencentcloud_subnet.by_for["c"]`]
+	require.NotNil(t, subA)
+	require.NotNil(t, subC)
+	assert.Equal(t, "10.0.1.0/24", subA.Config["cidr_block"])
+	assert.Equal(t, "10.0.3.0/24", subC.Config["cidr_block"])
+}
+
+// buildMultiInstanceForExprTF 构造多实例 resource/data（count 与 for_each）及 output 使用 for 表达式的 HCL 源码。
+func buildMultiInstanceForExprTF() string {
+	return `
+provider "tencentcloud" { plugin_instance_id = "p-01" }
+
+resource "tencentcloud_instance" "app" {
+  count         = 2
+  instance_name = "app-${count.index}"
+}
+
+resource "tencentcloud_instance" "named" {
+  for_each      = toset(["sh", "gz"])
+  instance_name = "node-${each.key}"
+}
+
+data "tencentcloud_images" "img" {
+  count = 2
+  name  = "img-${count.index}"
+}
+
+resource "tencentcloud_instance" "zero" {
+  count = 0
+}
+
+resource "tencentcloud_instance" "empty_map" {
+  for_each = {}
+}
+
+resource "tencentcloud_clb" "lb" {
+  count_names     = [for instance in tencentcloud_instance.app : instance.instance_name]
+  filtered_names  = [for i, inst in tencentcloud_instance.app : "${i}:${inst.instance_name}" if i > 0]
+  foreach_names   = [for instance in tencentcloud_instance.named : instance.instance_name]
+  foreach_map     = { for k, inst in tencentcloud_instance.named : k => inst.instance_name if k != "sh" }
+  foreach_keys    = [for k, inst in tencentcloud_instance.named : k]
+  data_ids        = [for d in data.tencentcloud_images.img : d.image_id]
+  zero_names      = [for z in tencentcloud_instance.zero : z.instance_name]
+  empty_map_keys  = keys(tencentcloud_instance.empty_map)
+}
+
+output "instance_names" {
+  value = [for instance in tencentcloud_instance.app : instance.instance_name]
+}
+`
+}
+
+// TestParser_ForExpr_MultiInstanceResourceAndOutput 测试多实例 resource/data（count 与 for_each）的 for 表达式透传、
+// 含 output 场景（对应单据用例）以及阶段二 EvalBlock 端到端求值。
+func TestParser_ForExpr_MultiInstanceResourceAndOutput(t *testing.T) {
+	parser := NewParser()
+	res, err := parser.Parse(&ParseReq{
+		Modules: map[string]map[string][]byte{".": {"main.tf": []byte(buildMultiInstanceForExprTF())}},
+	})
+	require.NoError(t, err)
+
+	blkMap := make(map[string]*Block, len(res.Blocks))
+	for _, b := range res.Blocks {
+		blkMap[b.BlockID] = b
+	}
+
+	lb := blkMap["tencentcloud_clb.lb"]
+	require.NotNil(t, lb)
+	assert.Equal(t, []any{}, lb.Config["zero_names"])
+	assert.Equal(t, []any{}, lb.Config["empty_map_keys"])
+	assert.Equal(t,
+		"[for instance in [tencentcloud_instance.app[0], tencentcloud_instance.app[1]] : instance.instance_name]",
+		lb.PendingExprs["count_names"],
+	)
+
+	evalOut, err := parser.EvalBlock(&EvalReq{
+		Config:       lb.Config,
+		PendingExprs: lb.PendingExprs,
+		DependencyStates: map[string]map[string]any{
+			"tencentcloud_instance.app[0]":      {"instance_name": "app-0"},
+			"tencentcloud_instance.app[1]":      {"instance_name": "app-1"},
+			`tencentcloud_instance.named["gz"]`: {"instance_name": "node-gz"},
+			`tencentcloud_instance.named["sh"]`: {"instance_name": "node-sh"},
+			"data.tencentcloud_images.img[0]":   {"image_id": "img-id-0"},
+			"data.tencentcloud_images.img[1]":   {"image_id": "img-id-1"},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []any{"app-0", "app-1"}, evalOut["count_names"])
+	assert.Equal(t, []any{"1:app-1"}, evalOut["filtered_names"])
+	assert.Equal(t, []any{"node-gz", "node-sh"}, evalOut["foreach_names"])
+	assert.Equal(t, map[string]any{"gz": "node-gz"}, evalOut["foreach_map"])
+	assert.Equal(t, []any{"gz", "sh"}, evalOut["foreach_keys"])
+	assert.Equal(t, []any{"img-id-0", "img-id-1"}, evalOut["data_ids"])
+}
+
+// buildPendingForExprTF 构造动态条件、动态键（含分组）、运行期集合属性遍历与嵌套 runtime for 的 HCL 源码。
+func buildPendingForExprTF() string {
+	return `
+variable "prefix" { default = "disk" }
+variable "min_size" { default = 50 }
+variable "zone_map" {
+  default = {
+    gz = { name = "ap-guangzhou-3" }
+    sh = { name = "ap-shanghai-2" }
+  }
+}
+provider "tencentcloud" { plugin_instance_id = "p-01" }
+
+resource "tencentcloud_instance" "single" {
+  name = "main"
+}
+
+resource "tencentcloud_instance" "pool" {
+  count = 2
+  name  = "pool-${count.index}"
+}
+
+resource "tencentcloud_instance" "named" {
+  for_each = toset(["sh", "gz"])
+  name     = each.key
+}
+
+locals {
+  named_ref = tencentcloud_instance.named
+}
+
+resource "tencentcloud_clb" "consumer" {
+  # 运行期动态集合 + 外层静态变量内联 + 动态下标与属性访问
+  large_disks = [
+    for d in tencentcloud_instance.single.data_disks :
+    "${var.prefix}-${d.id}-${var.zone_map[d.zone].name}" if d.size >= var.min_size
+  ]
+  # 运行期动态集合构造对象
+  disk_map    = { for d in tencentcloud_instance.single.data_disks : d.id => d.size }
+  # 多实例资源 + 动态条件过滤
+  ready_pool  = [for inst in tencentcloud_instance.pool : inst.name if inst.ready]
+  # 多实例资源 + 动态 key 分组
+  by_zone     = { for inst in tencentcloud_instance.pool : inst.zone => inst.name... }
+  # 嵌套 for：外层多实例资源，内层运行期嵌套列表
+  all_disks   = [for inst in tencentcloud_instance.pool : [for d in inst.data_disks : d.id]]
+  # 通过 local 间接地遍历 for_each 多实例资源（保持字符串 key）
+  via_local   = { for k, inst in local.named_ref : k => inst.name }
+  # 对多实例资源直接做运行期动态下标访问
+  dyn_node    = [for d in tencentcloud_instance.single.data_disks : tencentcloud_instance.named[d.zone].name]
+  # 静态集合 + 循环体含动态引用（从静态求值回退到阶段二透传）
+  static_coll = { for k, v in var.zone_map : k => "${v.name}-${tencentcloud_instance.named[k].name}" }
+  # 静态 Set + 双循环变量回退阶段二（保留 toset 语义，k 为元素本身而非数字下标）
+  set_coll    = { for k, v in toset(["sh", "gz"]) : k => tencentcloud_instance.named[k].name }
+}
+`
+}
+
+// TestParser_ForExpr_PendingConditionsKeysAndRuntimeCollections 测试动态条件、动态键（含分组）、
+// 运行期集合属性遍历、动态下标与嵌套 runtime for 的两阶段求值。
+func TestParser_ForExpr_PendingConditionsKeysAndRuntimeCollections(t *testing.T) {
+	parser := NewParser()
+	res, err := parser.Parse(&ParseReq{
+		Modules: map[string]map[string][]byte{".": {"main.tf": []byte(buildPendingForExprTF())}},
+	})
+	require.NoError(t, err)
+
+	var consumer *Block
+	for _, b := range res.Blocks {
+		if b.BlockID == "tencentcloud_clb.consumer" {
+			consumer = b
+		}
+	}
+	require.NotNil(t, consumer)
+	assert.Equal(t, []string{
+		`tencentcloud_instance.named["gz"]`,
+		`tencentcloud_instance.named["sh"]`,
+		"tencentcloud_instance.pool[0]",
+		"tencentcloud_instance.pool[1]",
+		"tencentcloud_instance.single",
+	}, consumer.DependsOn)
+
+	evalOut, err := parser.EvalBlock(&EvalReq{
+		Config:       consumer.Config,
+		PendingExprs: consumer.PendingExprs,
+		DependencyStates: map[string]map[string]any{
+			"tencentcloud_instance.single": {
+				"data_disks": []any{
+					map[string]any{"id": "d1", "size": 20, "zone": "gz"},
+					map[string]any{"id": "d2", "size": 100, "zone": "gz"},
+					map[string]any{"id": "d3", "size": 50, "zone": "sh"},
+				},
+			},
+			"tencentcloud_instance.pool[0]": {
+				"name":       "pool-0",
+				"ready":      true,
+				"zone":       "gz",
+				"data_disks": []any{map[string]any{"id": "p0-d1"}},
+			},
+			"tencentcloud_instance.pool[1]": {
+				"name":       "pool-1",
+				"ready":      false,
+				"zone":       "gz",
+				"data_disks": []any{map[string]any{"id": "p1-d1"}, map[string]any{"id": "p1-d2"}},
+			},
+			`tencentcloud_instance.named["gz"]`: {"name": "n-gz"},
+			`tencentcloud_instance.named["sh"]`: {"name": "n-sh"},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []any{"disk-d2-ap-guangzhou-3", "disk-d3-ap-shanghai-2"}, evalOut["large_disks"])
+	assert.Equal(t, map[string]any{"d1": int64(20), "d2": int64(100), "d3": int64(50)}, evalOut["disk_map"])
+	assert.Equal(t, []any{"pool-0"}, evalOut["ready_pool"])
+	assert.Equal(t, map[string]any{"gz": []any{"pool-0", "pool-1"}}, evalOut["by_zone"])
+	assert.Equal(t, []any{[]any{"p0-d1"}, []any{"p1-d1", "p1-d2"}}, evalOut["all_disks"])
+	assert.Equal(t, map[string]any{"gz": "n-gz", "sh": "n-sh"}, evalOut["via_local"])
+	assert.Equal(t, []any{"n-gz", "n-gz", "n-sh"}, evalOut["dyn_node"])
+	assert.Equal(t, map[string]any{
+		"gz": "ap-guangzhou-3-n-gz",
+		"sh": "ap-shanghai-2-n-sh",
+	}, evalOut["static_coll"])
+	assert.Equal(t, map[string]any{"gz": "n-gz", "sh": "n-sh"}, evalOut["set_coll"])
+}
+
+// TestParser_ForExpr_ErrorCases 测试 for 表达式的各类非法输入与边界错误拦截。
+func TestParser_ForExpr_ErrorCases(t *testing.T) {
+	hdr := "provider \"tencentcloud\" { plugin_instance_id = \"p-01\" }\n"
+	cases := []struct {
+		name    string
+		tf      string
+		wantErr string
+	}{
+		{
+			name:    "non-iterable collection",
+			tf:      hdr + `resource "tencentcloud_vpc" "a" { v = [for x in 123 : x] }`,
+			wantErr: "collection",
+		},
+		{
+			name:    "null collection",
+			tf:      hdr + `resource "tencentcloud_vpc" "a" { v = [for x in null : x] }`,
+			wantErr: "collection",
+		},
+		{
+			name:    "duplicate object key without grouping",
+			tf:      hdr + `resource "tencentcloud_vpc" "a" { v = { for x in ["a", "b"] : "same" => x } }`,
+			wantErr: "Duplicate object key",
+		},
+		{
+			name:    "non-bool static condition",
+			tf:      hdr + `resource "tencentcloud_vpc" "a" { v = [for x in ["a"] : x if "yes"] }`,
+			wantErr: "bool is required",
+		},
+		{
+			name:    "non-string-convertible object key",
+			tf:      hdr + `resource "tencentcloud_vpc" "a" { v = { for x in [["a"]] : x => 1 } }`,
+			wantErr: "key",
+		},
+		{
+			name:    "forbidden function inside for body",
+			tf:      hdr + `resource "tencentcloud_vpc" "a" { v = [for x in ["a"] : file(x)] }`,
+			wantErr: "forbidden",
+		},
+		{
+			name: "loop variable does not leak into locals",
+			tf: hdr + "locals {\n  a_out    = [for x in [\"a\"] : local.z_leaked]\n  z_leaked = x\n}\n" +
+				`resource "tencentcloud_vpc" "a" { v = local.a_out }`,
+			wantErr: "undefined reference",
+		},
+		{
+			name: "loop variable does not leak into lazy-expanded resource count",
+			tf: hdr + "resource \"tencentcloud_instance\" \"r1\" {\n" +
+				"  count = length([for x in [\"a\"] : tencentcloud_instance.r2])\n}\n" +
+				`resource "tencentcloud_instance" "r2" { count = x == "a" ? 1 : 0 }`,
+			wantErr: "undefined reference",
+		},
+		{
+			name: "forbidden function inside runtime pending for body",
+			tf: hdr + "resource \"tencentcloud_instance\" \"single\" {}\n" +
+				"resource \"tencentcloud_vpc\" \"a\" {\n" +
+				"  v = [for d in tencentcloud_instance.single.data_disks : file(d.id)]\n}",
+			wantErr: "forbidden",
+		},
+		{
+			name:    "forbidden function inside empty collection or false-filtered for",
+			tf:      hdr + `resource "tencentcloud_vpc" "a" { v = [for x in [] : file(x)] }`,
+			wantErr: "forbidden",
+		},
+	}
+
+	parser := NewParser()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parser.Parse(&ParseReq{
+				Modules: map[string]map[string][]byte{".": {"main.tf": []byte(tc.tf)}},
+			})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
 		})
 	}
 }

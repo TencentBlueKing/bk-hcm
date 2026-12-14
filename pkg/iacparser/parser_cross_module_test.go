@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // threeModuleRootTF 三模块测试工程的根模块 HCL 配置。
@@ -477,4 +478,62 @@ func buildDeepModuleChainReq(levels int) *ParseReq {
 		"main.tf": []byte(`locals { x = 1 }`),
 	}
 	return &ParseReq{Modules: mods}
+}
+
+// TestParser_ForExpr_ChildModuleOutputPenetration 测试子模块 output 使用 for 表达式被父模块引用时的跨模块穿透与阶段二求值。
+func TestParser_ForExpr_ChildModuleOutputPenetration(t *testing.T) {
+	childTF := `
+variable "prefix" { type = string }
+resource "tencentcloud_instance" "app" {
+  count         = 2
+  instance_name = "${var.prefix}-${count.index}"
+}
+output "instance_names" {
+  value = [for instance in tencentcloud_instance.app : instance.instance_name]
+}
+`
+	rootTF := `
+provider "tencentcloud" { plugin_instance_id = "p-01" }
+
+module "cluster" {
+  for_each = toset(["sh", "gz"])
+  source   = "./modules/cluster"
+  prefix   = each.key
+}
+
+resource "tencentcloud_clb" "agg" {
+  gz_names = module.cluster["gz"].instance_names
+}
+`
+	parser := NewParser()
+	res, err := parser.Parse(&ParseReq{
+		Modules: map[string]map[string][]byte{
+			".":               {"main.tf": []byte(rootTF)},
+			"modules/cluster": {"main.tf": []byte(childTF)},
+		},
+	})
+	require.NoError(t, err)
+
+	var agg *Block
+	for _, b := range res.Blocks {
+		if b.BlockID == "tencentcloud_clb.agg" {
+			agg = b
+		}
+	}
+	require.NotNil(t, agg)
+	assert.Equal(t, []string{
+		`module.cluster["gz"].tencentcloud_instance.app[0]`,
+		`module.cluster["gz"].tencentcloud_instance.app[1]`,
+	}, agg.DependsOn)
+
+	evalOut, err := parser.EvalBlock(&EvalReq{
+		Config:       agg.Config,
+		PendingExprs: agg.PendingExprs,
+		DependencyStates: map[string]map[string]any{
+			`module.cluster["gz"].tencentcloud_instance.app[0]`: {"instance_name": "gz-0"},
+			`module.cluster["gz"].tencentcloud_instance.app[1]`: {"instance_name": "gz-1"},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []any{"gz-0", "gz-1"}, evalOut["gz_names"])
 }

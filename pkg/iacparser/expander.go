@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"math/big"
 	"sort"
-	"strconv"
 	"strings"
 
 	"hcm/pkg/criteria/constant"
@@ -74,11 +73,15 @@ type moduleEvalCtx struct {
 	nodeInstances map[string][]instanceDesc
 	// childOutputs 子模块实例的 output 求值结果，格式为 childOutputs["network"]["subnet_id"]
 	childOutputs map[string]map[string]*evalValue
-	hasCount     bool
-	countIndex   int
-	hasEach      bool
-	eachKey      string
-	eachVal      cty.Value
+	// forVars 记录当前所在 for 表达式的局部循环变量（KeyVar / ValVar），改写循环体时保持原名不变。
+	// 比如 [for i, inst in ... : ...] 中为 {"i": &evalValue{isPending: true, exprStr: "i"},
+	//                                       "inst": &evalValue{isPending: true, exprStr: "inst"}}
+	forVars    map[string]*evalValue
+	hasCount   bool
+	countIndex int
+	hasEach    bool
+	eachKey    string
+	eachVal    cty.Value
 }
 
 // withInstanceVar 浅拷贝当前上下文，并填入单个 count 或 for_each 实例的 count.index / each.key / each.value。
@@ -89,6 +92,35 @@ func (ctx *moduleEvalCtx) withInstanceVar(inst instanceDesc) *moduleEvalCtx {
 	cp.hasEach = inst.isForEach
 	cp.eachKey = inst.eachKey
 	cp.eachVal = inst.eachVal
+	return &cp
+}
+
+// withForVars 浅拷贝上下文并单独克隆 forVars，写入本轮 for 的循环变量（如 i、inst），避免覆盖外层循环变量。
+func (ctx *moduleEvalCtx) withForVars(keyVar string, keyVal *evalValue,
+	valVar string, valVal *evalValue) *moduleEvalCtx {
+
+	cp := *ctx
+	cloned := maps.Clone(ctx.forVars)
+	if cloned == nil {
+		cloned = make(map[string]*evalValue, 2)
+	}
+	if keyVar != "" {
+		cloned[keyVar] = keyVal
+	}
+	if valVar != "" {
+		cloned[valVar] = valVal
+	}
+	cp.forVars = cloned
+	return &cp
+}
+
+// withoutForVars 浅拷贝上下文并置空 forVars，按需计算 local 或其他资源 count/for_each 时用来隔离循环变量。
+func (ctx *moduleEvalCtx) withoutForVars() *moduleEvalCtx {
+	if len(ctx.forVars) == 0 {
+		return ctx
+	}
+	cp := *ctx
+	cp.forVars = nil
 	return &cp
 }
 
@@ -327,7 +359,7 @@ func getOrExpandNodeInstances(baseKey string, ctx *moduleEvalCtx) ([]instanceDes
 		return nil, false, fmt.Errorf("cycle detected in count/for_each involving %q", baseKey)
 	}
 	ctx.visitingNodes[baseKey] = true
-	insts, err := expandInstances(blk.Body, ctx)
+	insts, err := expandInstances(blk.Body, ctx.withoutForVars())
 	delete(ctx.visitingNodes, baseKey)
 	if err != nil {
 		return nil, false, fmt.Errorf("%s: %w", baseKey, err)
@@ -529,7 +561,7 @@ func getOrEvalLocal(name string, ctx *moduleEvalCtx) (*evalValue, *moduleEvalCtx
 		return nil, nil, fmt.Errorf("cycle detected in locals involving \"local.%s\"", name)
 	}
 	ctx.visitingLocals[name] = true
-	val, err := evalExpr(expr, ctx)
+	val, err := evalExpr(expr, ctx.withoutForVars())
 	delete(ctx.visitingLocals, name)
 	if err != nil {
 		return nil, nil, err
@@ -657,7 +689,7 @@ func expandForEachInstances(expr hclsyntax.Expression, ctx *moduleEvalCtx) ([]in
 	insts := make([]instanceDesc, 0, len(keys))
 	for _, k := range keys {
 		insts = append(insts, instanceDesc{
-			suffix:    fmt.Sprintf("[%s]", strconv.Quote(k)),
+			suffix:    fmt.Sprintf("[%s]", quoteHCLString(k)),
 			isForEach: true,
 			eachKey:   k,
 			eachVal:   kvMap[k],

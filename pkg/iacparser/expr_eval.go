@@ -96,6 +96,9 @@ func evalExpr(expr hclsyntax.Expression, ctx *moduleEvalCtx) (*evalValue, error)
 	// [*] 表达式，如 tencentcloud_subnet.sub[*].id
 	case *hclsyntax.SplatExpr:
 		return evalSplatExpr(e, ctx)
+	// for 表达式，如 [for inst in tencentcloud_instance.app : inst.instance_name]
+	case *hclsyntax.ForExpr:
+		return evalForExpr(e, ctx)
 	// 二元运算，如 count.index + 1、a == b
 	case *hclsyntax.BinaryOpExpr:
 		return evalBinaryOpExpr(e, ctx)
@@ -105,9 +108,12 @@ func evalExpr(expr hclsyntax.Expression, ctx *moduleEvalCtx) (*evalValue, error)
 	// 三元运算，如 var.enable ? "yes" : "no"
 	case *hclsyntax.ConditionalExpr:
 		return evalConditionalExpr(e, ctx)
-	// 普通下标访问，如 ["sh", "gz"][0]
+	// 普通下标访问，如 ["sh", "gz"][0]、var.zone_map[d.zone]
 	case *hclsyntax.IndexExpr:
 		return evalGeneralIndexExpr(e, ctx)
+	// 非引用链表达式后的点号/下标访问，如 [for x in list : x][0].name、var.zone_map[d.zone].name
+	case *hclsyntax.RelativeTraversalExpr:
+		return evalRelativeTraversalExpr(e, ctx)
 	default:
 		return nil, fmt.Errorf("unsupported HCL expression type %T", expr)
 	}
@@ -141,7 +147,7 @@ func tryParseRefChain(expr hclsyntax.Expression, ctx *moduleEvalCtx) ([]addrSegm
 			return nil, false, err
 		}
 		if keyVal.isPending {
-			return nil, false, fmt.Errorf("index expression cannot depend on runtime pending attributes")
+			return nil, false, nil
 		}
 		lastIdx := len(baseSegs) - 1
 		indexedSeg, err := attachCtyIndexToSegment(baseSegs[lastIdx], keyVal.ctyVal)
@@ -167,12 +173,16 @@ func tryParseRefChain(expr hclsyntax.Expression, ctx *moduleEvalCtx) ([]addrSegm
 	}
 }
 
-// resolveRefChain 根据引用链的第一段名字（var、local、count、each、module、data、import 或资源类型名）分发解析。
+// resolveRefChain 根据引用链第一段名字分发解析（先查 for 局部变量，再查 var/local/count/each/module/data/import 或资源名）。
 func resolveRefChain(segs []addrSegment, ctx *moduleEvalCtx) (*evalValue, error) {
 	if len(segs) == 0 {
 		return nil, fmt.Errorf("empty reference chain")
 	}
 	root := segs[0].Name
+	// 必须先查 forVars，避免循环变量叫 data、count 或带下划线（如 my_inst）时被下面误判成关键字或资源名
+	if fv, ok := ctx.forVars[root]; ok {
+		return applyRemainingSegments(fv, segs[0], segs[1:])
+	}
 	switch root {
 	case "var":
 		return resolveVarRef(segs, ctx)
@@ -274,9 +284,9 @@ func resolveDataOrImportRef(segs []addrSegment, ctx *moduleEvalCtx) (*evalValue,
 	baseKey := segs[0].Name + "." + segs[1].Name + "." + segs[2].Name
 	resolvedLocalID, err := lookupModuleNodeInstance(baseKey, segs[2], ctx)
 	if err != nil {
-		// 按单实例没找到，但节点本身存在且只写到 data.<type>.<name>（没带下标也没点属性），按整个多实例列表展开
+		// 按单实例没找到，但节点本身存在且只写到 data.<type>.<name>（没带下标也没点属性），按多实例集合展开
 		if _, ok := ctx.nodeInstances[baseKey]; ok && len(segs) == 3 && !segs[2].HasIndex() {
-			return evalMultiInstanceSlice(baseKey, "", ctx)
+			return evalMultiInstanceCollection(baseKey, ctx)
 		}
 		return nil, err
 	}
@@ -295,9 +305,9 @@ func resolveResourceRef(segs []addrSegment, ctx *moduleEvalCtx) (*evalValue, err
 	baseKey := segs[0].Name + "." + segs[1].Name
 	resolvedLocalID, err := lookupModuleNodeInstance(baseKey, segs[1], ctx)
 	if err != nil {
-		// 按单实例没找到，但资源本身存在且只写到 <type>.<name>（如 length(aws_instance.a) 里的 aws_instance.a，没带下标也没点属性），按整个多实例列表展开
+		// 按单实例没找到，但资源本身存在且只写到 <type>.<name>（如 length(aws_instance.a) 里的 aws_instance.a，没带下标也没点属性），按多实例集合展开
 		if _, ok := ctx.nodeInstances[baseKey]; ok && len(segs) == 2 && !segs[1].HasIndex() {
-			return evalMultiInstanceSlice(baseKey, "", ctx)
+			return evalMultiInstanceCollection(baseKey, ctx)
 		}
 		return nil, err
 	}
@@ -332,7 +342,7 @@ func lookupModuleNodeInstance(baseKey string, nameSeg addrSegment, ctx *moduleEv
 	return "", fmt.Errorf("undefined resource or data reference %q", baseKey+wantSuffix)
 }
 
-// applyRemainingSegments 拿到 var、local、each.value 或子模块 output 的值 base 后，接着处理后面剩下的下标和属性。
+// applyRemainingSegments 拿到 var、local、each.value、for 循环变量或子模块 output 的值 base 后，接着处理后面剩下的下标和属性。
 // 比如算 var.subnets[0].cidr 时，前面只用 "subnets" 查出了列表 base，这里接着处理 [0] 和 .cidr。
 func applyRemainingSegments(base *evalValue, headSeg addrSegment, tail []addrSegment) (*evalValue, error) {
 	if !headSeg.HasIndex() && len(tail) == 0 {
@@ -442,6 +452,160 @@ func evalMultiInstanceSlice(baseKey, attrSuffix string, ctx *moduleEvalCtx) (*ev
 		isPending: true,
 		ctyVal:    cty.TupleVal(elems),
 		exprStr:   "[" + strings.Join(itemExprs, ", ") + "]",
+		deps:      deps,
+	}, nil
+}
+
+// evalMultiInstanceCollection 把多实例资源/数据源的裸引用（不带下标）转成阶段二可遍历或可下标访问的集合：
+//   - count = 2        -> "[app[0], app[1]]"（ctyVal 为等长占位 Tuple）
+//   - for_each = gz,sh -> "{\"gz\" = named[\"gz\"], \"sh\" = named[\"sh\"]}"（ctyVal 为占位 Object）
+//   - 0 实例           -> for_each 返回空 Object，count 返回空 Tuple
+func evalMultiInstanceCollection(baseKey string, ctx *moduleEvalCtx) (*evalValue, error) {
+	insts, exists, err := getOrExpandNodeInstances(baseKey, ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, fmt.Errorf("undefined multi-instance resource or data %q", baseKey)
+	}
+	if len(insts) == 0 {
+		blk := findRawNodeBlock(ctx.rawMod, baseKey)
+		if blk != nil && blk.Body.Attributes["for_each"] != nil {
+			return &evalValue{ctyVal: cty.EmptyObjectVal}, nil
+		}
+		return &evalValue{ctyVal: cty.EmptyTupleVal}, nil
+	}
+	if !insts[0].isForEach {
+		return evalMultiInstanceSlice(baseKey, "", ctx)
+	}
+	ctyObj := make(map[string]cty.Value, len(insts))
+	parts := make([]string, 0, len(insts))
+	deps := make([]string, 0, len(insts))
+	for _, inst := range insts {
+		fullBlockID := joinModulePrefix(ctx.modulePrefix, baseKey+inst.suffix)
+		ctyObj[inst.eachKey] = cty.DynamicVal
+		parts = append(parts, fmt.Sprintf("%s = %s", quoteHCLString(inst.eachKey), fullBlockID))
+		deps = append(deps, fullBlockID)
+	}
+	return &evalValue{
+		isPending: true,
+		ctyVal:    cty.ObjectVal(ctyObj),
+		exprStr:   "{" + strings.Join(parts, ", ") + "}",
+		deps:      deps,
+	}, nil
+}
+
+// evalForExpr 计算 HCL for 表达式（支持 [for ...]、{for ... => ...}、if 过滤与 ... 分组）：
+//  1. 先改写：把表达式里的 var/local 替换成具体值、引用的资源补全模块前缀并记入 deps，循环变量名保持不变；
+//  2. 若改写后没有任何运行期资源依赖（且不在嵌套 for 内层），直接调 hcl/v2 原生求值器算出静态 cty.Value；
+//  3. 否则把改写后的 for 表达式原样留到阶段二，由 EvalBlock 结合上游 state 原生求值。
+//
+// 举例：
+//   - 纯静态：[for s in var.names : upper(s)] -> 改写为 [for s in ["a", "b"] : upper(s)] -> 阶段一直接算出 ["A", "B"]
+//   - 含动态：[for inst in tencentcloud_instance.app : inst.instance_name]
+//     -> "[for inst in [tencentcloud_instance.app[0], tencentcloud_instance.app[1]] : inst.instance_name]"
+func evalForExpr(expr *hclsyntax.ForExpr, ctx *moduleEvalCtx) (*evalValue, error) {
+	if err := validatePendingExprAST(expr); err != nil {
+		return nil, err
+	}
+	rewritten, err := rewriteForExpr(expr, ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(rewritten.deps) > 0 || len(ctx.forVars) > 0 {
+		return rewritten, nil
+	}
+	parsed, diags := hclsyntax.ParseExpression([]byte(rewritten.exprStr), "for_expr", hcl.Pos{Line: 1, Column: 1})
+	if diags.HasErrors() {
+		return nil, fmt.Errorf("parse rewritten for expression (%s): %s", rewritten.exprStr, diags.Error())
+	}
+	val, evalDiags := parsed.Value(&hcl.EvalContext{Functions: safeFunctions})
+	if evalDiags.HasErrors() {
+		return nil, fmt.Errorf("evaluate for expression: %s", evalDiags.Error())
+	}
+	return &evalValue{ctyVal: val}, nil
+}
+
+// rewriteForExpr 改写 for 表达式：把里面的 var/local 替换成具体值、引用的资源补全模块前缀并记入 deps，循环变量名保持不变。
+// 比如在子模块 module.app 里（var.prefix = "disk"）：
+//
+//	输入：[for d in tencentcloud_instance.single.data_disks : "${var.prefix}-${d.id}"]
+//	输出："[for d in module.app.tencentcloud_instance.single.data_disks : \"disk-${d.id}\"]"
+//	deps：["module.app.tencentcloud_instance.single"]
+func rewriteForExpr(expr *hclsyntax.ForExpr, ctx *moduleEvalCtx) (*evalValue, error) {
+	collVal, err := evalExpr(expr.CollExpr, ctx)
+	if err != nil {
+		return nil, err
+	}
+	collStr, err := evalValToExprStr(collVal)
+	if err != nil {
+		return nil, err
+	}
+
+	var keyBind *evalValue
+	if expr.KeyVar != "" {
+		keyBind = &evalValue{isPending: true, exprStr: expr.KeyVar}
+	}
+	valBind := &evalValue{isPending: true, exprStr: expr.ValVar}
+	iterCtx := ctx.withForVars(expr.KeyVar, keyBind, expr.ValVar, valBind)
+
+	deps := append([]string{}, collVal.deps...)
+
+	var keyStr string
+	if expr.KeyExpr != nil {
+		keyEv, err := evalExpr(expr.KeyExpr, iterCtx)
+		if err != nil {
+			return nil, err
+		}
+		keyStr, err = evalValToExprStr(keyEv)
+		if err != nil {
+			return nil, err
+		}
+		deps = append(deps, keyEv.deps...)
+	}
+
+	valEv, err := evalExpr(expr.ValExpr, iterCtx)
+	if err != nil {
+		return nil, err
+	}
+	valStr, err := evalValToExprStr(valEv)
+	if err != nil {
+		return nil, err
+	}
+	deps = append(deps, valEv.deps...)
+
+	condClause := ""
+	if expr.CondExpr != nil {
+		condEv, err := evalExpr(expr.CondExpr, iterCtx)
+		if err != nil {
+			return nil, err
+		}
+		cStr, err := evalValToExprStr(condEv)
+		if err != nil {
+			return nil, err
+		}
+		condClause = " if " + cStr
+		deps = append(deps, condEv.deps...)
+	}
+
+	header := fmt.Sprintf("for %s in %s", expr.ValVar, collStr)
+	if expr.KeyVar != "" {
+		header = fmt.Sprintf("for %s, %s in %s", expr.KeyVar, expr.ValVar, collStr)
+	}
+	if expr.KeyExpr == nil {
+		return &evalValue{
+			isPending: true,
+			exprStr:   fmt.Sprintf("[%s : %s%s]", header, valStr, condClause),
+			deps:      deps,
+		}, nil
+	}
+	groupSuffix := ""
+	if expr.Group {
+		groupSuffix = "..."
+	}
+	return &evalValue{
+		isPending: true,
+		exprStr:   fmt.Sprintf("{%s : %s => %s%s%s}", header, keyStr, valStr, groupSuffix, condClause),
 		deps:      deps,
 	}, nil
 }
@@ -903,6 +1067,33 @@ func evalGeneralIndexExpr(expr *hclsyntax.IndexExpr, ctx *moduleEvalCtx) (*evalV
 	}
 	deps := append(append([]string{}, coll.deps...), key.deps...)
 	return &evalValue{isPending: true, exprStr: fmt.Sprintf("%s[%s]", cStr, kStr), deps: deps}, nil
+}
+
+// evalRelativeTraversalExpr 计算任意表达式后面的点号或字面量下标访问，
+// 比如 [for it in var.items : it][2].name 或 var.zone_map[d.zone].name。
+func evalRelativeTraversalExpr(expr *hclsyntax.RelativeTraversalExpr, ctx *moduleEvalCtx) (*evalValue, error) {
+	src, err := evalExpr(expr.Source, ctx)
+	if err != nil {
+		return nil, err
+	}
+	headSeg := addrSegment{}
+	idx := 0
+	for idx < len(expr.Traversal) {
+		step, ok := expr.Traversal[idx].(hcl.TraverseIndex)
+		if !ok {
+			break
+		}
+		headSeg, err = attachCtyIndexToSegment(headSeg, step.Key)
+		if err != nil {
+			return nil, err
+		}
+		idx++
+	}
+	relSegs, err := traversalToSegments(expr.Traversal[idx:])
+	if err != nil {
+		return nil, err
+	}
+	return applyRemainingSegments(src, headSeg, relSegs)
 }
 
 // evalValToExprStr 把 evalValue 转成 HCL 表达式字符串（动态引用直接取 exprStr，静态值转成字面量）。

@@ -73,3 +73,21 @@
 #### Scenario: Reject unsupported lifecycle attributes or non-existent replace_triggered_by targets (EX-006, AC-006)
 - **WHEN** `lifecycle` 块中包含不支持的属性名（如 `unknown_opt = true`）或 `replace_triggered_by` 引用了不存在的资源 `tencentcloud_instance.none.id`
 - **THEN** `Parse(req)` 返回非 `nil` 错误，提示非法 `lifecycle` 属性或引用目标不存在
+
+### Requirement: Stage 1 For Expression Evaluation and Rewriting
+阶段一 `Parse` SHALL 支持 HCL `for` 表达式（`*hclsyntax.ForExpr`），涵盖列表推导（`[for ... : ...]`）、对象推导（`{for ... : k => v}`）、条件过滤（`if`）、分组（`...`）、单/双循环变量（`KeyVar`/`ValVar`）及嵌套 `for` 局部作用域遮蔽（循环变量 MUST NOT 泄漏至模块级 `locals` 或其他资源的 `count`/`for_each`）：
+- 当集合为阶段一静态值且循环体全部静态可求值时，直接在阶段一计算出 `cty.Value` 写入 `Block.Config`（并可用于 `for_each`/`count`/`locals`/`output`）；对象键按 HCL 规则隐式转为非空字符串，未开启分组 `...` 时出现重复键 MUST 报错；
+- 当集合或循环体包含任何运行期引用（包括多实例资源/数据源引用、运行期嵌套属性集合、动态 `if` 或动态对象键）时，SHALL 在局部循环变量作用域内将外层静态 `var`/`local` 内联为字面量、将外部资源引用改写为完整 `block_id` 路径并收集 `DependsOn`（支持对 `var`/`local`、多实例资源集合及循环变量属性做动态下标与相对属性访问，如 `var.zone_map[d.zone].name`、`tencentcloud_instance.named[d.zone].name`），保留 `for` 表达式结构写入 `Block.PendingExprs` 交由阶段二 `EvalBlock` 原生求值；
+- 当静态集合为 `null` 或非集合类型、静态 `if` 条件非布尔值、静态对象键不可转为非空字符串，或循环体内调用黑名单禁用函数时，`Parse` MUST 返回明确错误。
+
+#### Scenario: Evaluate static for expressions for tuple, object, grouping, filtering, and for_each
+- **WHEN** 模块在属性或 `for_each` 中使用静态列表/对象/分组/条件过滤及嵌套遮蔽 `for` 表达式并调用 `Parse(req)`
+- **THEN** 阶段一直接算出对应 Go 切片/映射写入 `Block.Config` 或展开 `for_each` 实例，`PendingExprs` 为 `nil`
+
+#### Scenario: Rewrite dynamic and runtime-collection for expressions for Stage 2 evaluation
+- **WHEN** 资源属性对运行期嵌套属性集合使用 `[for d in tencentcloud_instance.single.data_disks : "${var.prefix}-${d.id}-${var.zone_map[d.zone].name}" if d.size >= var.min_size]`，或对多实例资源使用带动态 `if` / 动态键分组 `...` 的 `for` 表达式，先调用 `Parse(req)` 再结合 `DependencyStates` 调用 `EvalBlock`
+- **THEN** `Parse` 正确收集源头 `DependsOn` 并产出改写后的 `PendingExprs`，阶段二 `EvalBlock` 准确求出过滤、映射与分组结果
+
+#### Scenario: Reject invalid for collection, duplicate keys, non-bool condition, forbidden functions, or leaked loop variables
+- **WHEN** `for` 表达式传入数字/`null` 集合、无 `...` 时产出重复对象键、静态 `if` 条件非布尔值、循环体调用 `file()`，或模块级 `locals` 试图引用外层 `for` 循环变量
+- **THEN** `Parse(req)` 立即返回明确错误，不泄露循环变量作用域也不执行禁用函数

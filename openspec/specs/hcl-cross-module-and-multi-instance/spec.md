@@ -23,6 +23,7 @@
 - `resource` / `data` 块带 `count` 或 `for_each` 时，展开为多个独立 `Block` 节点，`block_id` 末尾附带 `[0]` 或 `["key"]` 下标；支持跨资源的静态实例数链式推导（如 `count = length(<other_resource>)` 在阶段一按需先展开目标多实例资源并静态算出实例总数，同时检测 `count`/`for_each` 循环引用）；
 - 下游使用同下标精确引用（如 `sub[count.index].id` 或 `sub[each.key].id`）时，`DependsOn` SHALL 仅包含同下标的单个上游实例节点；
 - 下游使用全量 `[*]` Splat 引用（如 `sub[*].id`）时，SHALL 自动将该多实例资源展开后的全部实例 `block_id` 加入当前节点的 `DependsOn`，并在 `PendingExprs` 中将 `[*]` 展开改写为阶段二可直接对各实例 `state` 求值的列表表达式（如 `[sub[0].id, sub[1].id]`）。
+- 下游或 `output` 使用 `for` 表达式遍历多实例 `resource`/`data`（如 `[for instance in tencentcloud_instance.app : instance.instance_name]`、`{for k, inst in tencentcloud_instance.named : k => inst.instance_name if k != "sh"}`）时，SHALL 按展开形态将集合改写为元组（`count`）或以实例键为键的对象（`for_each`）并将全部实例 `block_id` 加入 `DependsOn`，0 实例时产出静态空结果，非空多实例透传至阶段二 `EvalBlock` 原生求值。
 
 #### Scenario: Expand module for_each, resource count, same-index reference, and full Splat reference (AC-009)
 - **WHEN** ① 子模块 `module "vpc"` 配置 `for_each = toset(["sh", "gz"])`；② 资源 `tencentcloud_subnet.sub` 配置 `count = 2`；③ 资源 `tencentcloud_instance.app` 配置 `count = 2` 且 `subnet_id = tencentcloud_subnet.sub[count.index].id`；④ 资源 `tencentcloud_clb.lb` 配置 `subnets = tencentcloud_subnet.sub[*].id`，调用 `Parse(req)`
@@ -35,6 +36,10 @@
 #### Scenario: Expand count = 0 or empty for_each into zero blocks
 - **WHEN** `module`、`resource` 或 `data` 块配置了 `count = 0` 或 `for_each = toset([])` / `{}`
 - **THEN** 该块在 `ParseResult.Blocks` 中展开为 0 个节点且不报错
+
+#### Scenario: Iterate multi-instance resource and data via for expressions
+- **WHEN** `output`（含子模块 `output` 被父模块引用）或下游资源使用 `[for instance in tencentcloud_instance.app : instance.instance_name]`（`count = 2`）及 `{for k, inst in tencentcloud_instance.named : k => inst.instance_name if k != "sh"}`（`for_each = toset(["sh", "gz"])`）并调用 `Parse(req)` 与 `EvalBlock`
+- **THEN** `Parse` 正确改写多实例集合引用、穿透子模块 `output` 并收集 `DependsOn`，阶段二 `EvalBlock` 准确求出列表与按 `for_each` 字符串键索引的对象结果
 
 #### Scenario: Reject count or for_each depending on runtime pending attributes or negative count (EX-007, AC-010)
 - **WHEN** 块配置 `count = data.bkcmdb_biz.target.host_count`（依赖阶段一未知的运行期输出）或 `count = -1`

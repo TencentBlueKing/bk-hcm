@@ -327,8 +327,16 @@ func ctyValueToHCLString(val cty.Value) (string, error) {
 			return strconv.FormatInt(i64, 10), nil
 		}
 		return strconv.FormatFloat(gv.(float64), 'f', -1, 64), nil
-	case ty.IsTupleType() || ty.IsListType() || ty.IsSetType():
+	case ty.IsTupleType() || ty.IsListType():
 		return ctySeqToHCLString(val)
+	case ty.IsSetType():
+		// HCL 没有 Set 字面量，用 toset([...]) 保留 Set 类型；若退化成 [...]，
+		// 后续被 for k, v 遍历时 k 会变成数字下标而非元素本身。
+		seq, err := ctySeqToHCLString(val)
+		if err != nil {
+			return "", err
+		}
+		return "toset(" + seq + ")", nil
 	case ty.IsObjectType() || ty.IsMapType():
 		return ctyMapToHCLString(val)
 	default:
