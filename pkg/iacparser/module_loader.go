@@ -39,9 +39,9 @@ type rawModule struct {
 	locals    map[string]hclsyntax.Expression
 	outputs   map[string]hclsyntax.Expression
 	providers []*hclsyntax.Block
-	modules   []*hclsyntax.Block
-	resources []*hclsyntax.Block
-	datas     []*hclsyntax.Block
+	modules   map[string]*hclsyntax.Block
+	resources map[string]*hclsyntax.Block
+	datas     map[string]*hclsyntax.Block
 	imports   []*hclsyntax.Block
 }
 
@@ -58,6 +58,9 @@ func parseModuleFiles(modPath string, files map[string][]byte) (*rawModule, erro
 		variables: make(map[string]*hclsyntax.Block),
 		locals:    make(map[string]hclsyntax.Expression),
 		outputs:   make(map[string]hclsyntax.Expression),
+		modules:   make(map[string]*hclsyntax.Block),
+		resources: make(map[string]*hclsyntax.Block),
+		datas:     make(map[string]*hclsyntax.Block),
 	}
 	for _, fn := range fileNames {
 		fullPath := modPath + "/" + fn
@@ -126,7 +129,11 @@ func addRawVariable(rawMod *rawModule, blk *hclsyntax.Block, filePath string) (*
 	if len(blk.Labels) != 1 || blk.Labels[0] == "" {
 		return nil, fmt.Errorf("variable block in %s must have exactly 1 label", filePath)
 	}
-	rawMod.variables[blk.Labels[0]] = blk
+	name := blk.Labels[0]
+	if _, dup := rawMod.variables[name]; dup {
+		return nil, fmt.Errorf("duplicate variable %q in %s", name, filePath)
+	}
+	rawMod.variables[name] = blk
 	return rawMod, nil
 }
 
@@ -135,8 +142,13 @@ func addRawLocals(rawMod *rawModule, blk *hclsyntax.Block, filePath string) (*ra
 	if len(blk.Labels) != 0 {
 		return nil, fmt.Errorf("locals block in %s must not have labels", filePath)
 	}
-	for name, attr := range blk.Body.Attributes {
-		rawMod.locals[name] = attr.Expr
+	attrNames := maps.Keys(blk.Body.Attributes)
+	sort.Strings(attrNames)
+	for _, name := range attrNames {
+		if _, dup := rawMod.locals[name]; dup {
+			return nil, fmt.Errorf("duplicate local %q in %s", name, filePath)
+		}
+		rawMod.locals[name] = blk.Body.Attributes[name].Expr
 	}
 	return rawMod, nil
 }
@@ -161,7 +173,11 @@ func addRawModuleCall(rawMod *rawModule, blk *hclsyntax.Block, filePath string) 
 	if _, ok := blk.Body.Attributes["source"]; !ok {
 		return nil, fmt.Errorf("module %q in %s missing required source attribute", blk.Labels[0], filePath)
 	}
-	rawMod.modules = append(rawMod.modules, blk)
+	name := blk.Labels[0]
+	if _, dup := rawMod.modules[name]; dup {
+		return nil, fmt.Errorf("duplicate module %q in %s", name, filePath)
+	}
+	rawMod.modules[name] = blk
 	return rawMod, nil
 }
 
@@ -174,7 +190,11 @@ func addRawOutput(rawMod *rawModule, blk *hclsyntax.Block, filePath string) (*ra
 	if !ok {
 		return nil, fmt.Errorf("output %q in %s missing required value attribute", blk.Labels[0], filePath)
 	}
-	rawMod.outputs[blk.Labels[0]] = valAttr.Expr
+	name := blk.Labels[0]
+	if _, dup := rawMod.outputs[name]; dup {
+		return nil, fmt.Errorf("duplicate output %q in %s", name, filePath)
+	}
+	rawMod.outputs[name] = valAttr.Expr
 	return rawMod, nil
 }
 
@@ -190,10 +210,18 @@ func addRawResourceOrData(rawMod *rawModule, blk *hclsyntax.Block, kind enumor.B
 		return nil, fmt.Errorf("invalid %s block in %s: %w", kind, filePath, err)
 	}
 	if kind == enumor.BlockKindData {
-		rawMod.datas = append(rawMod.datas, blk)
+		key := "data." + blk.Labels[0] + "." + blk.Labels[1]
+		if _, dup := rawMod.datas[key]; dup {
+			return nil, fmt.Errorf("duplicate data %q in %s", key, filePath)
+		}
+		rawMod.datas[key] = blk
 		return rawMod, nil
 	}
-	rawMod.resources = append(rawMod.resources, blk)
+	key := blk.Labels[0] + "." + blk.Labels[1]
+	if _, dup := rawMod.resources[key]; dup {
+		return nil, fmt.Errorf("duplicate resource %q in %s", key, filePath)
+	}
+	rawMod.resources[key] = blk
 	return rawMod, nil
 }
 

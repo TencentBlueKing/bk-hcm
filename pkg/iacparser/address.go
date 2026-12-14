@@ -247,7 +247,7 @@ func formatSegments(segs []addrSegment) string {
 	return strings.Join(parts, ".")
 }
 
-// formatAttrSuffix 把属性段拼成带前导 "." 的后缀字符串，比如 [tags, 0, value] 拼成 ".tags.0.value"，空切片返回 ""。
+// formatAttrSuffix 把属性段拼成带前导 "." 的后缀字符串，比如 [tags[0], value] 拼成 ".tags[0].value"，空切片返回 ""。
 func formatAttrSuffix(segs []addrSegment) string {
 	if len(segs) == 0 {
 		return ""

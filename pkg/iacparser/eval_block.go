@@ -199,7 +199,7 @@ func validatePendingExprAST(expr hclsyntax.Expression) error {
 		}
 		// FunctionCallExpr 对应函数调用语法 fn(...)，如 file(...)、join(...)
 		if fnCall, ok := node.(*hclsyntax.FunctionCallExpr); ok {
-			if forbiddenFunctions[fnCall.Name] {
+			if isForbiddenFunction(fnCall.Name) {
 				walkErr = fmt.Errorf("forbidden host/template function %q is not allowed", fnCall.Name)
 				return nil
 			}

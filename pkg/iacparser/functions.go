@@ -27,6 +27,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/hashicorp/hcl/v2/ext/tryfunc"
 	"github.com/zclconf/go-cty/cty"
@@ -38,16 +39,17 @@ import (
 // 这里只放数学、字符串、集合、类型转换、编解码等纯内存计算函数，不涉及任何文件读写或网络操作，多协程只读无需加锁。
 var safeFunctions = buildSafeFunctions()
 
-// forbiddenFunctions 是明确禁用的宿主机文件和路径类函数黑名单。
-// 如果用户在 HCL 里写了 file("config.txt") 或 templatefile(...)，解析时会直接报错拦截。
+// forbiddenFunctions 是除 file* 前缀外明确禁用的宿主机文件和路径类函数黑名单。
+// 所有 file 前缀函数（如 file、fileexists、filemd5、filesha256 等）由 isForbiddenFunction 统一拦截。
 var forbiddenFunctions = map[string]bool{
-	"file":         true,
-	"fileexists":   true,
-	"fileset":      true,
-	"filebase64":   true,
 	"templatefile": true,
 	"pathexpand":   true,
 	"abspath":      true,
+}
+
+// isForbiddenFunction 判断函数名是否属于禁用的宿主机文件或路径类函数。
+func isForbiddenFunction(name string) bool {
+	return strings.HasPrefix(name, "file") || forbiddenFunctions[name]
 }
 
 // buildSafeFunctions 初始化内置函数表。

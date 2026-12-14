@@ -344,6 +344,15 @@ func TestParser_EvalBlock_ForbiddenFunctions(t *testing.T) {
 			},
 			errContains: "templatefile",
 		},
+		{
+			name: "forbidden file prefix function filemd5 rejected",
+			req: &EvalReq{
+				Config:           map[string]any{},
+				PendingExprs:     map[string]string{"content": `filemd5("secret.txt")`},
+				DependencyStates: map[string]map[string]any{},
+			},
+			errContains: "forbidden",
+		},
 	}
 
 	parser := NewParser()

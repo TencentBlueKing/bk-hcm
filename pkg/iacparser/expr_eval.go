@@ -667,7 +667,7 @@ func evalTemplateExpr(expr *hclsyntax.TemplateExpr, ctx *moduleEvalCtx) (*evalVa
 // 如果参数里有动态引用（比如 join("-", [var.env, tencentcloud_vpc.main.id])），
 // 就把静态参数转成字面量，拼成 "join(\"-\", [\"prod\", tencentcloud_vpc.main.id])" 留到阶段二再算。
 func evalFunctionCallExpr(expr *hclsyntax.FunctionCallExpr, ctx *moduleEvalCtx) (*evalValue, error) {
-	if forbiddenFunctions[expr.Name] {
+	if isForbiddenFunction(expr.Name) {
 		return nil, fmt.Errorf("forbidden host/template function %q is not allowed", expr.Name)
 	}
 	fn, ok := safeFunctions[expr.Name]

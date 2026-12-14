@@ -510,6 +510,12 @@ func TestParser_Parse_ForbiddenFunctions(t *testing.T) {
 			tf:          "provider \"tencentcloud\" { plugin_instance_id = \"001\" }\nresource \"tencentcloud_vpc\" \"main\" { name = \"v\" }\nresource \"tencentcloud_subnet\" \"app\" { name = templatefile(\"config.tpl\", { id = tencentcloud_vpc.main.id }) }",
 			errContains: "templatefile",
 		},
+		{
+			name: "forbidden file prefix functions such as filesha256",
+			tf: "provider \"tencentcloud\" { plugin_instance_id = \"001\" }\n" +
+				"resource \"tencentcloud_subnet\" \"app\" { name = filesha256(\"config.txt\") }",
+			errContains: "forbidden",
+		},
 	}
 
 	parser := NewParser()
@@ -1077,4 +1083,161 @@ func TestParser_ForExpr_ErrorCases(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.wantErr)
 		})
 	}
+}
+
+// TestGoToCtyPointerTypes 测试各类基础与数值指针（含 nil 指针）转 cty.Value 的行为。
+func TestGoToCtyPointerTypes(t *testing.T) {
+	cvInt, err := goToCty(cvt.ValToPtr(int(7)))
+	require.NoError(t, err)
+	gvInt, err := ctyToGo(cvInt)
+	require.NoError(t, err)
+	assert.Equal(t, int64(7), gvInt)
+
+	cvUint, err := goToCty(cvt.ValToPtr(uint32(12)))
+	require.NoError(t, err)
+	gvUint, err := ctyToGo(cvUint)
+	require.NoError(t, err)
+	assert.Equal(t, int64(12), gvUint)
+
+	cvFloat, err := goToCty(cvt.ValToPtr(3.5))
+	require.NoError(t, err)
+	gvFloat, err := ctyToGo(cvFloat)
+	require.NoError(t, err)
+	assert.Equal(t, 3.5, gvFloat)
+
+	cvJNum, err := goToCty(cvt.ValToPtr(json.Number("42")))
+	require.NoError(t, err)
+	gvJNum, err := ctyToGo(cvJNum)
+	require.NoError(t, err)
+	assert.Equal(t, int64(42), gvJNum)
+
+	var nilBool *bool
+	var nilStr *string
+	var nilInt *int
+	var nilFloat *float64
+	var nilJNum *json.Number
+	for _, tc := range []struct {
+		val  any
+		want cty.Type
+	}{
+		{nilBool, cty.Bool},
+		{nilStr, cty.String},
+		{nilInt, cty.Number},
+		{nilFloat, cty.Number},
+		{nilJNum, cty.Number},
+	} {
+		cv, convErr := goToCty(tc.val)
+		require.NoError(t, convErr)
+		assert.True(t, cv.IsNull())
+		assert.Equal(t, tc.want, cv.Type())
+	}
+}
+
+// TestParser_ControlCharEscapingRoundTrip 测试含换页符、ESC 等控制字符及模板指令的字符串经两阶段往返无损。
+func TestParser_ControlCharEscapingRoundTrip(t *testing.T) {
+	rawVal := "a\fb\x1bc\x00d\ne\rf\tg\"h\\i${x}%{if}中文🚀"
+	tf := `
+provider "tencentcloud" { plugin_instance_id = "001" }
+variable "payload" {}
+resource "tencentcloud_vpc" "main" { name = "v" }
+resource "tencentcloud_subnet" "app" {
+  tmpl   = "${var.payload}-${tencentcloud_vpc.main.id}"
+  joined = join("|", [var.payload, tencentcloud_vpc.main.id])
+}
+`
+	parser := NewParser()
+	res, err := parser.Parse(&ParseReq{
+		Modules: map[string]map[string][]byte{".": {"main.tf": []byte(tf)}},
+		Vars:    map[string]any{"payload": rawVal},
+	})
+	require.NoError(t, err)
+
+	out, err := parser.EvalBlock(&EvalReq{
+		Config:           res.Blocks[1].Config,
+		PendingExprs:     res.Blocks[1].PendingExprs,
+		DependencyStates: map[string]map[string]any{"tencentcloud_vpc.main": {"id": "vpc-1"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, rawVal+"-vpc-1", out["tmpl"])
+	assert.Equal(t, rawVal+"|vpc-1", out["joined"])
+}
+
+// TestParser_DuplicateTopLevelBlocks 测试同模块内重复声明顶层块会被拦截，不同 alias provider 保持放行。
+func TestParser_DuplicateTopLevelBlocks(t *testing.T) {
+	hdr := "provider \"tencentcloud\" { plugin_instance_id = \"001\" }\n"
+	cases := []struct {
+		name    string
+		modules map[string]map[string][]byte
+		wantErr string
+	}{
+		{
+			name: "duplicate variable across files",
+			modules: map[string]map[string][]byte{".": {
+				"a.tf": []byte(hdr + `variable "env" { default = "dev" }`),
+				"b.tf": []byte(`variable "env" { default = "prod" }`),
+			}},
+			wantErr: "duplicate variable",
+		},
+		{
+			name: "duplicate local across locals blocks",
+			modules: map[string]map[string][]byte{".": {
+				"main.tf": []byte(hdr + "locals { k = 1 }\nlocals { k = 2 }"),
+			}},
+			wantErr: "duplicate local",
+		},
+		{
+			name: "duplicate output",
+			modules: map[string]map[string][]byte{".": {
+				"main.tf": []byte(hdr + "output \"o\" { value = 1 }\noutput \"o\" { value = 2 }"),
+			}},
+			wantErr: "duplicate output",
+		},
+		{
+			name: "duplicate module call",
+			modules: map[string]map[string][]byte{
+				".": {"main.tf": []byte(hdr +
+					"module \"m\" { source = \"./sub\" }\nmodule \"m\" { source = \"./sub\" }")},
+				"sub": {"main.tf": []byte(`resource "tencentcloud_vpc" "v" { name = "v" }`)},
+			},
+			wantErr: "duplicate module",
+		},
+		{
+			name: "duplicate resource",
+			modules: map[string]map[string][]byte{".": {
+				"main.tf": []byte(hdr +
+					"resource \"tencentcloud_vpc\" \"v\" {}\nresource \"tencentcloud_vpc\" \"v\" {}"),
+			}},
+			wantErr: "duplicate resource",
+		},
+		{
+			name: "duplicate data",
+			modules: map[string]map[string][]byte{".": {
+				"main.tf": []byte(hdr + "data \"tencentcloud_vpc\" \"d\" {}\ndata \"tencentcloud_vpc\" \"d\" {}"),
+			}},
+			wantErr: "duplicate data",
+		},
+		{
+			name: "duplicate provider with same alias",
+			modules: map[string]map[string][]byte{".": {
+				"main.tf": []byte(hdr + "provider \"tencentcloud\" { plugin_instance_id = \"002\" }"),
+			}},
+			wantErr: "duplicate provider",
+		},
+	}
+
+	parser := NewParser()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parser.Parse(&ParseReq{Modules: tc.modules})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
+
+	// 同模块不同 alias 的 provider 应正常通过
+	okTF := hdr + "provider \"tencentcloud\" {\n  alias = \"sh\"\n  plugin_instance_id = \"002\"\n}\n" +
+		`resource "tencentcloud_vpc" "v" { name = "ok" }`
+	res, err := parser.Parse(&ParseReq{Modules: map[string]map[string][]byte{".": {"main.tf": []byte(okTF)}}})
+	require.NoError(t, err)
+	assert.Len(t, res.Blocks, 1)
 }

@@ -24,15 +24,18 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
-	cvt "hcm/pkg/tools/converter"
 	"hcm/pkg/tools/maps"
 
 	"github.com/zclconf/go-cty/cty"
 )
+
+var jsonNumberType = reflect.TypeOf(json.Number(""))
 
 // goToCty 把外部传入的 Go 值转成 HCL 求值需要的 cty.Value。
 //
@@ -52,22 +55,42 @@ func goToCty(val any) (cty.Value, error) {
 	switch v := val.(type) {
 	case bool:
 		return cty.BoolVal(v), nil
-	case *bool:
-		if v == nil {
-			return cty.NullVal(cty.Bool), nil
-		}
-		return cty.BoolVal(cvt.PtrToVal(v)), nil
 	case string:
 		return cty.StringVal(v), nil
-	case *string:
-		if v == nil {
-			return cty.NullVal(cty.String), nil
-		}
-		return cty.StringVal(cvt.PtrToVal(v)), nil
-	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64, json.Number, *int64:
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64, json.Number:
 		return goNumericToCty(v)
 	default:
+		if rv := reflect.ValueOf(val); rv.Kind() == reflect.Ptr {
+			return goPtrToCty(rv)
+		}
 		return goCollectionToCty(v)
+	}
+}
+
+// goPtrToCty 将任意 Go 指针解引用后转为 cty.Value；nil 指针按元素类型返回对应的 typed null。
+func goPtrToCty(rv reflect.Value) (cty.Value, error) {
+	if !rv.IsNil() {
+		return goToCty(rv.Elem().Interface())
+	}
+	return nilPtrToCty(rv.Type().Elem()), nil
+}
+
+// nilPtrToCty 根据指针指向的元素类型返回对应类型的 cty.NullVal。
+func nilPtrToCty(elemType reflect.Type) cty.Value {
+	if elemType == jsonNumberType {
+		return cty.NullVal(cty.Number)
+	}
+	switch elemType.Kind() {
+	case reflect.Bool:
+		return cty.NullVal(cty.Bool)
+	case reflect.String:
+		return cty.NullVal(cty.String)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return cty.NullVal(cty.Number)
+	default:
+		return cty.NullVal(cty.DynamicPseudoType)
 	}
 }
 
@@ -84,11 +107,6 @@ func goNumericToCty(val any) (cty.Value, error) {
 		return cty.NumberIntVal(int64(v)), nil
 	case int64:
 		return cty.NumberIntVal(v), nil
-	case *int64:
-		if v == nil {
-			return cty.NullVal(cty.Number), nil
-		}
-		return cty.NumberIntVal(cvt.PtrToVal(v)), nil
 	case uint:
 		return cty.NumberUIntVal(uint64(v)), nil
 	case uint8:
@@ -134,12 +152,42 @@ func isKnownNonNull(val cty.Value) bool {
 
 var hclTemplateEscaper = strings.NewReplacer("${", "$${", "%{", "%%{")
 
-// escapeHCLTemplateLiteral 把普通字符串转义成可放入 HCL 双引号模板内的片段：
-// 先用 strconv.Quote 转义引号、反斜杠和控制字符，再将 ${ 和 %{ 转义为 $${ 和 %%{，防止阶段二被重新解析为插值或指令。
+// escapeHCLTemplateLiteral 按 HCL 2 双引号字符串语法转义普通字符串，用于拼入模板或字面量：
+// 转义 \"、\\、\n、\r、\t，其余控制或不可打印字符转为 \uXXXX / \UXXXXXXXX（避免 strconv.Quote 产出
+// HCL 2 不识别的 \f、\x1b 等转义序列），同时将 ${ 和 %{ 转义为 $${ 和 %%{ 防止阶段二被当作插值或指令。
 func escapeHCLTemplateLiteral(s string) string {
-	quoted := strconv.Quote(s)
-	inner := strings.TrimSuffix(strings.TrimPrefix(quoted, "\""), "\"")
-	return hclTemplateEscaper.Replace(inner)
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			writeHCLRune(&b, r)
+		}
+	}
+	return hclTemplateEscaper.Replace(b.String())
+}
+
+// writeHCLRune 将单个字符写入 HCL 字符串缓冲，不可打印或控制字符按 HCL 2 规范写成 \uXXXX 或 \UXXXXXXXX。
+func writeHCLRune(b *strings.Builder, r rune) {
+	if r >= 0x20 && r != 0x7f && unicode.IsPrint(r) {
+		b.WriteRune(r)
+		return
+	}
+	if r <= 0xffff {
+		fmt.Fprintf(b, `\u%04x`, r)
+		return
+	}
+	fmt.Fprintf(b, `\U%08x`, r)
 }
 
 // quoteHCLString 把普通字符串格式化为带双引号的 HCL 字面量字符串（转义 ${ 和 %{）。
@@ -379,6 +427,7 @@ func ctyMapToHCLString(val cty.Value) (string, error) {
 }
 
 // deepCopyMap 对 map[string]any 做递归深拷贝，防止阶段二 EvalBlock 修改调用方传入的原始 Config。
+// 仅深拷贝阶段二回填涉及的 JSON 风格容器（map[string]any、[]any、[]map[string]any、[]string）。
 func deepCopyMap(src map[string]any) map[string]any {
 	if src == nil {
 		return map[string]any{}

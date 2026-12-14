@@ -296,6 +296,7 @@ func resolveModuleProviders(inherited map[providerKey]string, ctx *moduleEvalCtx
 	if providers == nil {
 		providers = make(map[providerKey]string)
 	}
+	localSeen := make(map[providerKey]struct{}, len(ctx.rawMod.providers))
 	for _, p := range ctx.rawMod.providers {
 		plugin := p.Labels[0]
 		instVal, err := evalExpr(p.Body.Attributes["plugin_instance_id"].Expr, ctx)
@@ -314,7 +315,12 @@ func resolveModuleProviders(inherited map[providerKey]string, ctx *moduleEvalCtx
 			}
 			alias = aliasVal.ctyVal.AsString()
 		}
-		providers[providerKey{plugin: plugin, alias: alias}] = instanceID
+		pk := providerKey{plugin: plugin, alias: alias}
+		if _, dup := localSeen[pk]; dup {
+			return nil, fmt.Errorf("duplicate provider %q (alias %q) in module %q", plugin, alias, ctx.rawMod.modPath)
+		}
+		localSeen[pk] = struct{}{}
+		providers[pk] = instanceID
 	}
 	ctx.providers = providers
 	return ctx, nil
@@ -330,15 +336,17 @@ func expandModuleNodeInstances(ctx *moduleEvalCtx) (*moduleEvalCtx, error) {
 		}
 		ctx.nodeInstances["import."+typeName+"."+resName] = []instanceDesc{{suffix: ""}}
 	}
-	for _, d := range rawMod.datas {
-		// Labels[0] 是数据源类型、Labels[1] 是名称，比如 data "bkcmdb_biz" "target" 拼出 "data.bkcmdb_biz.target"
-		if _, _, err := getOrExpandNodeInstances("data."+d.Labels[0]+"."+d.Labels[1], ctx); err != nil {
+	dataKeys := maps.Keys(rawMod.datas)
+	sort.Strings(dataKeys)
+	for _, key := range dataKeys {
+		if _, _, err := getOrExpandNodeInstances(key, ctx); err != nil {
 			return nil, err
 		}
 	}
-	for _, r := range rawMod.resources {
-		// Labels[0] 是资源类型、Labels[1] 是名称，比如 resource "aws_instance" "a" 拼出 "aws_instance.a"
-		if _, _, err := getOrExpandNodeInstances(r.Labels[0]+"."+r.Labels[1], ctx); err != nil {
+	resKeys := maps.Keys(rawMod.resources)
+	sort.Strings(resKeys)
+	for _, key := range resKeys {
+		if _, _, err := getOrExpandNodeInstances(key, ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -373,17 +381,10 @@ func findRawNodeBlock(rawMod *rawModule, baseKey string) *hclsyntax.Block {
 	if rawMod == nil {
 		return nil
 	}
-	for _, d := range rawMod.datas {
-		if "data."+d.Labels[0]+"."+d.Labels[1] == baseKey {
-			return d
-		}
+	if blk, ok := rawMod.datas[baseKey]; ok {
+		return blk
 	}
-	for _, r := range rawMod.resources {
-		if r.Labels[0]+"."+r.Labels[1] == baseKey {
-			return r
-		}
-	}
-	return nil
+	return rawMod.resources[baseKey]
 }
 
 // expandChildModules 先把同级 module 块按依赖顺序排好，再依次展开每个子模块。
@@ -581,8 +582,10 @@ func decomposeModuleBlocks(ctx *moduleEvalCtx) ([]*Block, error) {
 		}
 		blocks = append(blocks, blk)
 	}
-	for _, d := range rawMod.datas {
-		key := "data." + d.Labels[0] + "." + d.Labels[1]
+	dataKeys := maps.Keys(rawMod.datas)
+	sort.Strings(dataKeys)
+	for _, key := range dataKeys {
+		d := rawMod.datas[key]
 		for _, inst := range ctx.nodeInstances[key] {
 			blk, err := decomposeNodeBlockInstance(d, inst, ctx)
 			if err != nil {
@@ -591,8 +594,10 @@ func decomposeModuleBlocks(ctx *moduleEvalCtx) ([]*Block, error) {
 			blocks = append(blocks, blk)
 		}
 	}
-	for _, r := range rawMod.resources {
-		key := r.Labels[0] + "." + r.Labels[1]
+	resKeys := maps.Keys(rawMod.resources)
+	sort.Strings(resKeys)
+	for _, key := range resKeys {
+		r := rawMod.resources[key]
 		for _, inst := range ctx.nodeInstances[key] {
 			blk, err := decomposeNodeBlockInstance(r, inst, ctx)
 			if err != nil {
@@ -730,16 +735,18 @@ func extractForEachEntries(val cty.Value) (map[string]cty.Value, error) {
 
 // sortModuleCallsTopologically 对同一个模块里的多个 module 调用块做拓扑排序，
 // 保证被依赖的子模块（比如 module.network）先展开，引用它 output 的子模块（比如 module.app）后展开。
-func sortModuleCallsTopologically(calls []*hclsyntax.Block) ([]*hclsyntax.Block, error) {
-	if len(calls) <= 1 {
-		return calls, nil
+func sortModuleCallsTopologically(calls map[string]*hclsyntax.Block) ([]*hclsyntax.Block, error) {
+	if len(calls) == 0 {
+		return nil, nil
 	}
-	callMap := make(map[string]*hclsyntax.Block, len(calls))
+	names := maps.Keys(calls)
+	sort.Strings(names)
+	if len(names) == 1 {
+		return []*hclsyntax.Block{calls[names[0]]}, nil
+	}
 	depMap := make(map[string][]string, len(calls))
-	for _, mc := range calls {
-		modName := mc.Labels[0]
-		callMap[modName] = mc
-		depMap[modName] = extractSiblingModuleRefs(mc.Body)
+	for _, name := range names {
+		depMap[name] = extractSiblingModuleRefs(calls[name].Body)
 	}
 	// 0: 未访问, 1: 访问中（用来检测循环依赖）, 2: 已完成
 	color := make(map[string]int, len(calls))
@@ -754,18 +761,18 @@ func sortModuleCallsTopologically(calls []*hclsyntax.Block) ([]*hclsyntax.Block,
 		}
 		color[name] = 1
 		for _, dep := range depMap[name] {
-			if _, exists := callMap[dep]; exists {
+			if _, exists := calls[dep]; exists {
 				if err := visit(dep); err != nil {
 					return err
 				}
 			}
 		}
 		color[name] = 2
-		ordered = append(ordered, callMap[name])
+		ordered = append(ordered, calls[name])
 		return nil
 	}
-	for _, mc := range calls {
-		if err := visit(mc.Labels[0]); err != nil {
+	for _, name := range names {
+		if err := visit(name); err != nil {
 			return nil, err
 		}
 	}
