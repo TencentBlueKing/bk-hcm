@@ -41,7 +41,11 @@ import (
 	"hcm/pkg/criteria/enumor"
 	"hcm/pkg/criteria/errf"
 	tabletypes "hcm/pkg/dal/table/types"
+	"hcm/pkg/iam/auth"
+	"hcm/pkg/iam/meta"
+	"hcm/pkg/kit"
 	"hcm/pkg/rest"
+	"hcm/pkg/runtime/filter"
 	"hcm/pkg/serviced"
 
 	"github.com/emicklei/go-restful/v3"
@@ -78,7 +82,9 @@ func (c *inMemoryHTTPClient) Do(req *http.Request) (*http.Response, error) {
 
 type mockBackend struct {
 	repos     map[string]bool
+	bizIDs    map[string]int64
 	rows      []coreiac.IacState
+	deleted   []string
 	schema    *coreplugin.PluginSchema
 	schemaErr error
 }
@@ -91,18 +97,38 @@ func newMockClientSet(b *mockBackend) *client.ClientSet {
 			req := new(dataiac.IacRepositoryListReq)
 			_ = json.NewDecoder(r.Body).Decode(req)
 			raw, _ := json.Marshal(req.Filter)
-			var count uint64
+			filterStr := string(raw)
+			matched := make([]coreiac.IacRepository, 0)
 			for repoID, ok := range b.repos {
-				if ok && strings.Contains(string(raw), `"`+repoID+`"`) {
-					count = 1
-					break
+				if ok && strings.Contains(filterStr, `"`+repoID+`"`) {
+					matched = append(matched, coreiac.IacRepository{ID: repoID, BkBizID: b.bizIDs[repoID]})
 				}
+			}
+			data := &dataiac.IacRepositoryListResult{Details: matched}
+			if req.Page != nil && req.Page.Count {
+				data = &dataiac.IacRepositoryListResult{Count: uint64(len(matched))}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code":    errf.OK,
 				"message": "",
-				"data":    &dataiac.IacRepositoryListResult{Count: count},
+				"data":    data,
 			})
+
+		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/iac_state/batch"):
+			req := new(dataiac.IacStateBatchDeleteReq)
+			_ = json.NewDecoder(r.Body).Decode(req)
+			raw, _ := json.Marshal(req.Filter)
+			filterStr := string(raw)
+			kept := make([]coreiac.IacState, 0, len(b.rows))
+			for _, row := range b.rows {
+				if !strings.Contains(filterStr, `"`+row.RepositoryID+`"`) {
+					kept = append(kept, row)
+					continue
+				}
+				b.deleted = append(b.deleted, row.ID)
+			}
+			b.rows = kept
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": errf.OK, "message": ""})
 
 		case strings.HasSuffix(r.URL.Path, "/iac_state/list"):
 			req := new(dataiac.IacStateListReq)
@@ -111,13 +137,9 @@ func newMockClientSet(b *mockBackend) *client.ClientSet {
 			filterStr := string(raw)
 			matched := make([]coreiac.IacState, 0)
 			for _, row := range b.rows {
-				if !strings.Contains(filterStr, `"`+row.RepositoryID+`"`) || row.ImportFromSpecID != "" {
-					continue
+				if stateRowMatchesFilter(row, filterStr) {
+					matched = append(matched, row)
 				}
-				if strings.Contains(filterStr, `"field":"id"`) && !strings.Contains(filterStr, `"`+row.ID+`"`) {
-					continue
-				}
-				matched = append(matched, row)
 			}
 			res := &dataiac.IacStateListResult{Details: matched}
 			if req.Page != nil && req.Page.Count {
@@ -159,6 +181,7 @@ func setupTestContainer(svc *service) *restful.Container {
 	h := rest.NewHandler()
 	h.Add("ListState", http.MethodPost, "/repository/{repository_id}/state/list", svc.ListState)
 	h.Add("GetState", http.MethodGet, "/repository/{repository_id}/state/{state_id}", svc.GetState)
+	h.Add("DeleteState", http.MethodDelete, "/repository/{repository_id}/state", svc.DeleteState)
 	h.Load(ws)
 	return restful.NewContainer().Add(ws)
 }
@@ -339,5 +362,140 @@ func TestListStateAndGetStateHandlers(t *testing.T) {
 	_ = json.Unmarshal(recFailClosed.Body.Bytes(), &failResp)
 	if failResp.Code == errf.OK {
 		t.Fatalf("expected error on schema failure, got OK")
+	}
+}
+
+func stateRowMatchesFilter(row coreiac.IacState, filterStr string) bool {
+	if !strings.Contains(filterStr, `"`+row.RepositoryID+`"`) || row.ImportFromSpecID != "" {
+		return false
+	}
+	if strings.Contains(filterStr, `"field":"id"`) && !strings.Contains(filterStr, `"`+row.ID+`"`) {
+		return false
+	}
+	return true
+}
+
+type fakeAuthorizer struct {
+	err   error
+	calls []meta.ResourceAttribute
+}
+
+func (f *fakeAuthorizer) Authorize(_ *kit.Kit, resources ...meta.ResourceAttribute) (
+	[]meta.Decision, bool, error) {
+
+	if f.err != nil {
+		return nil, false, f.err
+	}
+	decisions := make([]meta.Decision, len(resources))
+	for i := range decisions {
+		decisions[i] = meta.Decision{Authorized: true}
+	}
+	return decisions, true, nil
+}
+
+func (f *fakeAuthorizer) AuthorizeAny(_ *kit.Kit, _ ...meta.ResourceAttribute) ([]meta.Decision, error) {
+	return nil, nil
+}
+
+func (f *fakeAuthorizer) AuthorizeWithPerm(_ *kit.Kit, resources ...meta.ResourceAttribute) error {
+	f.calls = append(f.calls, resources...)
+	return f.err
+}
+
+func (f *fakeAuthorizer) ListAuthorizedInstances(_ *kit.Kit, _ *meta.ListAuthResInput) (
+	*meta.AuthorizedInstances, error) {
+
+	return nil, nil
+}
+
+func (f *fakeAuthorizer) ListAuthInstWithFilter(_ *kit.Kit, _ *meta.ListAuthResInput, expr *filter.Expression,
+	_ string) (*filter.Expression, bool, error) {
+
+	return expr, false, nil
+}
+
+func (f *fakeAuthorizer) RegisterResourceCreatorAction(_ *kit.Kit, _ *meta.RegisterResCreatorActionInst) error {
+	return nil
+}
+
+func (f *fakeAuthorizer) GetPermissionToApply(_ *kit.Kit, _ ...meta.ResourceAttribute) (*meta.IamPermission, error) {
+	return nil, nil
+}
+
+func (f *fakeAuthorizer) GetApplyPermUrl(_ *kit.Kit, _ *meta.IamPermission) (string, error) {
+	return "", nil
+}
+
+var _ auth.Authorizer = new(fakeAuthorizer)
+
+func TestDeleteState(t *testing.T) {
+	backend := &mockBackend{
+		repos:  map[string]bool{"repo-1": true, "repo-2": true, "repo-nobiz": true},
+		bizIDs: map[string]int64{"repo-1": 100, "repo-2": 200},
+		rows: []coreiac.IacState{
+			{ID: "st-1", RepositoryID: "repo-1", BlockID: "a.web", Kind: enumor.IacStateKindResource},
+			{ID: "st-keep", RepositoryID: "repo-1", BlockID: "a.keep", Kind: enumor.IacStateKindResource},
+			{
+				ID: "st-staging", RepositoryID: "repo-1", BlockID: "a.staging",
+				Kind: enumor.IacStateKindResource, ImportFromSpecID: "spec-1",
+			},
+			{ID: "st-other", RepositoryID: "repo-2", BlockID: "a.other", Kind: enumor.IacStateKindResource},
+			{ID: "st-nobiz", RepositoryID: "repo-nobiz", BlockID: "a.nobiz", Kind: enumor.IacStateKindResource},
+		},
+	}
+	authz := &fakeAuthorizer{}
+	container := setupTestContainer(&service{client: newMockClientSet(backend), authorizer: authz})
+
+	assertCode := func(path string, want int32) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodDelete, path, nil)
+		addTestHeaders(req)
+		rec := httptest.NewRecorder()
+		container.ServeHTTP(rec, req)
+		var resp rest.BaseResp
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal %s failed: %v body=%s", path, err, rec.Body.String())
+		}
+		if resp.Code != want {
+			t.Fatalf("%s code=%d, want %d, body=%s", path, resp.Code, want, rec.Body.String())
+		}
+	}
+
+	assertCode("/api/v1/iac/repository/repo-missing/state", errf.RecordNotFound)
+	authz.err = errf.New(errf.PermissionDenied, "no permission")
+	assertCode("/api/v1/iac/repository/repo-1/state", errf.PermissionDenied)
+	authz.err = nil
+	assertCode("/api/v1/iac/repository/repo-nobiz/state", errf.InvalidParameter)
+	if len(backend.deleted) != 0 {
+		t.Fatalf("rejected deletes must not remove rows, got %v", backend.deleted)
+	}
+
+	assertCode("/api/v1/iac/repository/repo-1/state", errf.OK)
+	deleted := map[string]struct{}{}
+	for _, id := range backend.deleted {
+		deleted[id] = struct{}{}
+	}
+	if len(deleted) != 3 {
+		t.Fatalf("expected repo-1 states deleted, got %v", backend.deleted)
+	}
+	for _, id := range []string{"st-1", "st-keep", "st-staging"} {
+		if _, ok := deleted[id]; !ok {
+			t.Fatalf("expected %s deleted, got %v", id, backend.deleted)
+		}
+	}
+	if len(authz.calls) == 0 || authz.calls[len(authz.calls)-1].Type != meta.Biz ||
+		authz.calls[len(authz.calls)-1].Action != meta.Delete || authz.calls[len(authz.calls)-1].BizID != 100 {
+		t.Fatalf("expected biz delete auth for bk_biz_id=100, got %+v", authz.calls)
+	}
+
+	left := map[string]struct{}{}
+	for _, row := range backend.rows {
+		left[row.ID] = struct{}{}
+	}
+	if _, ok := left["st-other"]; !ok {
+		t.Fatalf("repo-2 state must remain, rows=%+v", backend.rows)
+	}
+	if _, ok := left["st-nobiz"]; !ok {
+		t.Fatalf("repo-nobiz state must remain, rows=%+v", backend.rows)
 	}
 }

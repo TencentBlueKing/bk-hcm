@@ -17,7 +17,7 @@
  * to the current version of the project delivered to anyone in the future.
  */
 
-// Package state 提供 iac-server 受管资源状态摘要列表与脱敏详情只读查询接口。
+// Package state 提供 iac-server 受管资源状态的摘要列表、脱敏详情查询与删除接口。
 package state
 
 import (
@@ -37,6 +37,8 @@ import (
 	"hcm/pkg/criteria/errf"
 	"hcm/pkg/dal/dao/tools"
 	"hcm/pkg/iac/iacstate"
+	"hcm/pkg/iam/auth"
+	"hcm/pkg/iam/meta"
 	"hcm/pkg/kit"
 	"hcm/pkg/logs"
 	"hcm/pkg/rest"
@@ -46,24 +48,27 @@ import (
 )
 
 type service struct {
-	client   *client.ClientSet
-	resolver *logicstate.SchemaResolver
+	client     *client.ClientSet
+	resolver   *logicstate.SchemaResolver
+	authorizer auth.Authorizer
 }
 
-// InitService 初始化并注册受管资源状态只读查询路由。
+// InitService 初始化并注册受管资源状态查询与删除路由。
 func InitService(cap *capability.Capability) {
 	var resolver *logicstate.SchemaResolver
 	if cap.ApiClient != nil {
 		resolver, _ = logicstate.NewSchemaResolver(cap.ApiClient)
 	}
 	svc := &service{
-		client:   cap.ApiClient,
-		resolver: resolver,
+		client:     cap.ApiClient,
+		resolver:   resolver,
+		authorizer: cap.Authorizer,
 	}
 
 	h := rest.NewHandler()
 	h.Add("ListState", http.MethodPost, "/repository/{repository_id}/state/list", svc.ListState)
 	h.Add("GetState", http.MethodGet, "/repository/{repository_id}/state/{state_id}", svc.GetState)
+	h.Add("DeleteState", http.MethodDelete, "/repository/{repository_id}/state", svc.DeleteState)
 	h.Load(cap.WebService)
 }
 
@@ -226,9 +231,82 @@ func (svc *service) GetState(cts *rest.Contexts) (any, error) {
 	}, nil
 }
 
-func (svc *service) ensureRepositoryExists(kt *kit.Kit, repositoryID string) error {
+// DeleteState 删除指定仓库下的全部受管资源状态，包括导入暂存态。
+// 先按仓库所属业务校验 IaaS 资源删除权限；只按 repository_id 删除，不影响其他仓库。
+func (svc *service) DeleteState(cts *rest.Contexts) (any, error) {
+	repositoryID := cts.PathParameter("repository_id").String()
+	if len(repositoryID) == 0 {
+		return nil, errf.New(errf.InvalidParameter, "repository_id is required")
+	}
+
+	repo, err := svc.loadRepository(cts.Kit, repositoryID)
+	if err != nil {
+		return nil, err
+	}
+	if err = svc.authorizeRepositoryDelete(cts.Kit, repo); err != nil {
+		return nil, err
+	}
+
+	if err = svc.client.DataService().Global.IacState.BatchDelete(cts.Kit, &dataiac.IacStateBatchDeleteReq{
+		Filter: tools.EqualExpression("repository_id", repositoryID),
+	}); err != nil {
+		logs.Errorf("delete iac state by repository failed, repository_id: %s, err: %v, rid: %s",
+			repositoryID, err, cts.Kit.Rid)
+		return nil, errf.NewFromErr(errf.Aborted, err)
+	}
+
+	logs.Infof("delete iac state by repository success, repository_id: %s, rid: %s", repositoryID, cts.Kit.Rid)
+	return nil, nil
+}
+
+// authorizeRepositoryDelete 按仓库所属业务校验 IaaS 资源删除权限。
+func (svc *service) authorizeRepositoryDelete(kt *kit.Kit, repo *coreiac.IacRepository) error {
+	if repo == nil || repo.BkBizID <= 0 {
+		return errf.New(errf.InvalidParameter, "iac repository bk_biz_id is required")
+	}
+
+	// TODO: 未来确定鉴权方案后需要调整
+	authRes := meta.ResourceAttribute{
+		Basic: &meta.Basic{Type: meta.Biz, Action: meta.Delete},
+		BizID: repo.BkBizID,
+	}
+	if err := svc.authorizer.AuthorizeWithPerm(kt, authRes); err != nil {
+		logs.Errorf("authorize delete iac state failed, repository_id: %s, bk_biz_id: %d, err: %v, rid: %s",
+			repo.ID, repo.BkBizID, err, kt.Rid)
+		return err
+	}
+	return nil
+}
+
+func (svc *service) ensureDataClient() error {
 	if svc.client == nil || svc.client.DataService() == nil || svc.client.DataService().Global == nil {
 		return errf.New(errf.Aborted, "iac data service client is not initialized")
+	}
+	return nil
+}
+
+func (svc *service) loadRepository(kt *kit.Kit, repositoryID string) (*coreiac.IacRepository, error) {
+	if err := svc.ensureDataClient(); err != nil {
+		return nil, err
+	}
+
+	res, err := svc.client.DataService().Global.IacRepository.List(kt, &dataiac.IacRepositoryListReq{
+		Filter: tools.EqualExpression("id", repositoryID),
+		Page:   &core.BasePage{Start: 0, Limit: 1},
+	})
+	if err != nil {
+		logs.Errorf("get iac repository failed, repository_id: %s, err: %v, rid: %s", repositoryID, err, kt.Rid)
+		return nil, errf.NewFromErr(errf.Aborted, err)
+	}
+	if res == nil || len(res.Details) == 0 {
+		return nil, errf.Newf(errf.RecordNotFound, "iac repository %s not found", repositoryID)
+	}
+	return &res.Details[0], nil
+}
+
+func (svc *service) ensureRepositoryExists(kt *kit.Kit, repositoryID string) error {
+	if err := svc.ensureDataClient(); err != nil {
+		return err
 	}
 
 	res, err := svc.client.DataService().Global.IacRepository.List(kt, &dataiac.IacRepositoryListReq{
