@@ -51,6 +51,7 @@ var IacSpecNodeTableColumnDescriptors = utils.ColumnDescriptors{
 }
 
 // IacSpecNodeTable iac_spec_node 表模型。
+// FileSize 在更新时 nil 表示不修改，非 nil（含 0）表示写入该字节数。
 type IacSpecNodeTable struct {
 	ID              string                 `db:"id" json:"id" validate:"lte=64"`
 	RepositoryID    string                 `db:"repository_id" json:"repository_id" validate:"lte=64"`
@@ -60,7 +61,7 @@ type IacSpecNodeTable struct {
 	NodeType        enumor.IacSpecNodeType `db:"node_type" json:"node_type" validate:"lte=16"`
 	NodeName        string                 `db:"node_name" json:"node_name" validate:"lte=256"`
 	ChildrenNodeIDs *types.JsonField       `db:"children_node_ids" json:"children_node_ids"`
-	FileSize        int64                  `db:"file_size" json:"file_size"`
+	FileSize        *int64                 `db:"file_size" json:"file_size"`
 	Content         *string                `db:"content" json:"content"`
 	TenantID        string                 `db:"tenant_id" json:"tenant_id" validate:"lte=64"`
 	Creator         string                 `db:"creator" json:"creator" validate:"lte=64"`
@@ -114,7 +115,10 @@ func (t IacSpecNodeTable) InsertValidate() error {
 		return errors.New("node_name is required")
 	}
 
-	if t.FileSize < 0 {
+	if t.FileSize == nil {
+		return errors.New("file_size is required")
+	}
+	if *t.FileSize < 0 {
 		return errors.New("file_size must be >= 0")
 	}
 
@@ -161,7 +165,7 @@ func (t IacSpecNodeTable) UpdateValidate() error {
 		}
 	}
 
-	if t.FileSize < 0 {
+	if t.FileSize != nil && *t.FileSize < 0 {
 		return errors.New("file_size must be >= 0")
 	}
 

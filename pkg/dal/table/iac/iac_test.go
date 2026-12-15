@@ -20,10 +20,12 @@
 package tableiac
 
 import (
+	"strings"
 	"testing"
 
 	"hcm/pkg/criteria/enumor"
 	"hcm/pkg/dal/table/types"
+	"hcm/pkg/dal/table/utils"
 )
 
 func TestIacRepositoryTable_Validate(t *testing.T) {
@@ -71,6 +73,7 @@ func TestIacSpecTable_Validate(t *testing.T) {
 
 func TestIacSpecNodeTable_Validate(t *testing.T) {
 	children := types.JsonField(`["n1","n2"]`)
+	dirSize := int64(0)
 	dirNode := IacSpecNodeTable{
 		RepositoryID:    "repo-1",
 		SpecID:          "spec-1",
@@ -78,11 +81,18 @@ func TestIacSpecNodeTable_Validate(t *testing.T) {
 		NodeType:        enumor.IacSpecNodeTypeDir,
 		NodeName:        ".",
 		ChildrenNodeIDs: &children,
+		FileSize:        &dirSize,
 		Creator:         "admin",
 		Reviser:         "admin",
 	}
 	if err := dirNode.InsertValidate(); err != nil {
 		t.Fatalf("expected valid dir node insert, got err: %v", err)
+	}
+
+	missingSize := dirNode
+	missingSize.FileSize = nil
+	if err := missingSize.InsertValidate(); err == nil {
+		t.Fatal("expected nil file_size to fail insert validate")
 	}
 
 	content := "resource \"tcloud_vpc\" \"v\" {}"
@@ -92,6 +102,7 @@ func TestIacSpecNodeTable_Validate(t *testing.T) {
 		t.Fatal("expected dir node with content to fail insert validate")
 	}
 
+	fileSize := int64(len(content))
 	fileNode := IacSpecNodeTable{
 		RepositoryID: "repo-1",
 		SpecID:       "spec-1",
@@ -99,13 +110,45 @@ func TestIacSpecNodeTable_Validate(t *testing.T) {
 		Level:        1,
 		NodeType:     enumor.IacSpecNodeTypeFile,
 		NodeName:     "main.tf",
-		FileSize:     int64(len(content)),
+		FileSize:     &fileSize,
 		Content:      &content,
 		Creator:      "admin",
 		Reviser:      "admin",
 	}
 	if err := fileNode.InsertValidate(); err != nil {
 		t.Fatalf("expected valid file node insert, got err: %v", err)
+	}
+}
+
+func TestIacSpecNodeTable_UpdateAllowsFileSizeZero(t *testing.T) {
+	zero := int64(0)
+	model := &IacSpecNodeTable{FileSize: &zero, Reviser: "admin"}
+	if err := model.UpdateValidate(); err != nil {
+		t.Fatalf("expected file_size 0 to pass update validate, got err: %v", err)
+	}
+
+	negative := int64(-1)
+	invalid := IacSpecNodeTable{FileSize: &negative, Reviser: "admin"}
+	if err := invalid.UpdateValidate(); err == nil {
+		t.Fatal("expected negative file_size to fail update validate")
+	}
+
+	opts := utils.NewFieldOptions().AddBlankedFields("content", "file_size")
+	expr, _, err := utils.RearrangeSQLDataWithOption(model, opts)
+	if err != nil {
+		t.Fatalf("rearrange sql data failed, err: %v", err)
+	}
+	if !strings.Contains(expr, "file_size = :file_size") {
+		t.Fatalf("expected file_size 0 to be updated, expr: %s", expr)
+	}
+
+	skipped := &IacSpecNodeTable{Reviser: "admin"}
+	expr, _, err = utils.RearrangeSQLDataWithOption(skipped, opts)
+	if err != nil {
+		t.Fatalf("rearrange sql data failed, err: %v", err)
+	}
+	if strings.Contains(expr, "file_size") {
+		t.Fatalf("expected nil file_size to be skipped, expr: %s", expr)
 	}
 }
 

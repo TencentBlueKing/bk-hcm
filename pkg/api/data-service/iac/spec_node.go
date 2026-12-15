@@ -106,12 +106,13 @@ func (req *IacSpecNodeBatchUpdateReq) Validate() error {
 }
 
 // IacSpecNodeUpdateField 单条 iac_spec_node 更新字段。
+// FileSize 为 nil 时不修改文件大小，指向 0 时把大小更新为 0。
 type IacSpecNodeUpdateField struct {
 	ID              string           `json:"id" validate:"required,lte=64"`
 	ParentID        string           `json:"parent_id" validate:"omitempty,lte=64"`
 	NodeName        string           `json:"node_name" validate:"omitempty,lte=256"`
 	ChildrenNodeIDs *types.JsonField `json:"children_node_ids"`
-	FileSize        int64            `json:"file_size" validate:"gte=0"`
+	FileSize        *int64           `json:"file_size" validate:"omitempty,gte=0"`
 	Content         *string          `json:"content"`
 }
 
@@ -120,7 +121,7 @@ func (req *IacSpecNodeUpdateField) Validate() error {
 	if err := validator.Validate.Struct(req); err != nil {
 		return err
 	}
-	if req.ParentID == "" && req.NodeName == "" && req.ChildrenNodeIDs == nil && req.FileSize == 0 &&
+	if req.ParentID == "" && req.NodeName == "" && req.ChildrenNodeIDs == nil && req.FileSize == nil &&
 		req.Content == nil {
 		return errors.New("at least one updatable field must be set")
 	}

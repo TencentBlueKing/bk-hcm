@@ -115,7 +115,7 @@ func (d *IacSpecNodeDao) UpdateWithTx(kt *kit.Kit, tx *sqlx.Tx, filterExpr *filt
 	opts := utils.NewFieldOptions().
 		AddIgnoredFields(types.DefaultIgnoredFields...).
 		AddIgnoredFields("repository_id", "spec_id", "tenant_id").
-		AddBlankedFields("content")
+		AddBlankedFields("content", "file_size")
 
 	setExpr, toUpdate, err := utils.RearrangeSQLDataWithOption(model, opts)
 	if err != nil {

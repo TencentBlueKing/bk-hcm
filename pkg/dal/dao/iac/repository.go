@@ -115,7 +115,7 @@ func (d *IacRepositoryDao) UpdateWithTx(kt *kit.Kit, tx *sqlx.Tx, filterExpr *fi
 
 	opts := utils.NewFieldOptions().
 		AddIgnoredFields(types.DefaultIgnoredFields...).
-		AddIgnoredFields("bk_biz_id", "tenant_id").
+		AddIgnoredFields("bk_biz_id").
 		AddBlankedFields("memo")
 
 	setExpr, toUpdate, err := utils.RearrangeSQLDataWithOption(model, opts)

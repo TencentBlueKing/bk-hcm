@@ -34,6 +34,7 @@ import (
 	tableiac "hcm/pkg/dal/table/iac"
 	"hcm/pkg/logs"
 	"hcm/pkg/rest"
+	"hcm/pkg/tools/converter"
 
 	"github.com/jmoiron/sqlx"
 )
@@ -67,7 +68,7 @@ func (svc *service) BatchCreateIacSpecNode(cts *rest.Contexts) (any, error) {
 			NodeType:        item.NodeType,
 			NodeName:        item.NodeName,
 			ChildrenNodeIDs: item.ChildrenNodeIDs,
-			FileSize:        item.FileSize,
+			FileSize:        converter.ValToPtr(item.FileSize),
 			Content:         item.Content,
 			Creator:         cts.Kit.User,
 			Reviser:         cts.Kit.User,
@@ -199,7 +200,7 @@ func (svc *service) ListIacSpecNode(cts *rest.Contexts) (any, error) {
 			NodeType:        row.NodeType,
 			NodeName:        row.NodeName,
 			ChildrenNodeIDs: row.ChildrenNodeIDs,
-			FileSize:        row.FileSize,
+			FileSize:        converter.PtrToVal(row.FileSize),
 			Content:         row.Content,
 			TenantID:        row.TenantID,
 			Revision: &core.Revision{
