@@ -444,3 +444,37 @@ func getClbVipDomain(lbInfo loadbalancer.BaseLoadBalancer) ([]string, error) {
 
 	return vipDomains, nil
 }
+
+type targetIPPortKey struct {
+	ip   string
+	port int64
+}
+
+func formatTargetConflict(ip, cloudInstID string, port int64) string {
+	if len(cloudInstID) > 0 {
+		return fmt.Sprintf("%s:%d(cloud_inst_id=%s)", ip, port, cloudInstID)
+	}
+	return fmt.Sprintf("%s:%d", ip, port)
+}
+
+func (svc *lbSvc) listAllTargetsByFilter(kt *kit.Kit, expr *filter.Expression) ([]loadbalancer.BaseTarget, error) {
+	result := make([]loadbalancer.BaseTarget, 0)
+	for start := uint32(0); ; start += uint32(core.DefaultMaxPageLimit) {
+		listReq := &core.ListReq{
+			Filter: expr,
+			Page: &core.BasePage{
+				Start: start,
+				Limit: core.DefaultMaxPageLimit,
+			},
+		}
+		resp, err := svc.client.DataService().Global.LoadBalancer.ListTarget(kt, listReq)
+		if err != nil {
+			logs.Errorf("list targets by filter failed, start: %d, err: %v, rid: %s", start, err, kt.Rid)
+			return nil, err
+		}
+		result = append(result, resp.Details...)
+		if len(resp.Details) < int(core.DefaultMaxPageLimit) {
+			return result, nil
+		}
+	}
+}

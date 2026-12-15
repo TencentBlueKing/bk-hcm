@@ -43,6 +43,7 @@ import (
 	"hcm/pkg/rest"
 	cvt "hcm/pkg/tools/converter"
 	"hcm/pkg/tools/hooks/handler"
+	"hcm/pkg/tools/slice"
 )
 
 // BatchCreateLB 资源下批量创建负载均衡
@@ -324,26 +325,23 @@ func (svc *lbSvc) checkLayerFourGlobalUniqueTarget(kt *kit.Kit, req *hcproto.Lis
 		return nil
 	}
 
-	// 查找关联表中所有目标组的rs
-	listRelRsReq := &core.ListReq{
-		Filter: tools.ContainersExpression("target_group_id", targetGroupIDs),
-		Page:   core.NewDefaultBasePage(),
-	}
-	relRsResp, err := svc.client.DataService().Global.LoadBalancer.ListTarget(kt, listRelRsReq)
-	if err != nil {
-		logs.Errorf("fail to list target by target group ids, err: %v, tgIDs: %v, rid: %s", err, targetGroupIDs, kt.Rid)
-		return err
-	}
-
-	existRsMap := make(map[string]struct{})
-	for _, tgItem := range relRsResp.Details {
-		uniqueKey := fmt.Sprintf("%s:%d", tgItem.CloudInstID, tgItem.Port)
-		if _, exist := existRsMap[uniqueKey]; exist {
-			return errf.Newf(errf.RecordDuplicated, "(vip+protocol+rsip+rsport) should be globally unique for fourth "+
-				"layer listeners, targetGroupID: %s, CloudInstID: %s, PrivateIPAddress: %v, Port: %d has bind listener",
-				req.TargetGroupID, tgItem.CloudInstID, tgItem.PrivateIPAddress, tgItem.Port)
+	// 分批分页查找关联表中所有目标组的rs
+	uniqueTGIDs := slice.Unique(targetGroupIDs)
+	existRsMap := make(map[targetIPPortKey]struct{})
+	for _, tgBatch := range slice.Split(uniqueTGIDs, constant.BatchOperationMaxLimit) {
+		relTargets, err := svc.listAllTargetsByFilter(kt, tools.ContainersExpression("target_group_id", tgBatch))
+		if err != nil {
+			return err
 		}
-		existRsMap[uniqueKey] = struct{}{}
+		for _, tgItem := range relTargets {
+			uniqueKey := targetIPPortKey{ip: tgItem.IP, port: tgItem.Port}
+			if _, exist := existRsMap[uniqueKey]; exist {
+				return errf.Newf(errf.RecordDuplicated, "(vip+protocol+rsip+rsport) should be globally unique for "+
+					"fourth layer listeners, targetGroupID: %s, IP: %s, CloudInstID: %s, Port: %d has bind listener",
+					req.TargetGroupID, tgItem.IP, tgItem.CloudInstID, tgItem.Port)
+			}
+			existRsMap[uniqueKey] = struct{}{}
+		}
 	}
 
 	return nil

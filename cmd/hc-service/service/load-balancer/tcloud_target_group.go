@@ -159,7 +159,7 @@ func (svc *clbSvc) batchCreateTargetDb(kt *kit.Kit, req *protolb.TCloudBatchOper
 			Filter: tools.ExpressionAnd(
 				tools.RuleEqual("account_id", accountID),
 				tools.RuleEqual("target_group_id", tgID),
-				tools.RuleEqual("cloud_inst_id", item.CloudInstID),
+				tools.RuleEqual("ip", item.IP),
 				tools.RuleEqual("port", item.Port),
 			),
 			Page: core.NewDefaultBasePage(),
