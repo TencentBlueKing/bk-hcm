@@ -541,6 +541,7 @@ func rewriteForExpr(expr *hclsyntax.ForExpr, ctx *moduleEvalCtx) (*evalValue, er
 	if err != nil {
 		return nil, err
 	}
+	deps := append([]string{}, collVal.deps...)
 
 	var keyBind *evalValue
 	if expr.KeyVar != "" {
@@ -548,8 +549,6 @@ func rewriteForExpr(expr *hclsyntax.ForExpr, ctx *moduleEvalCtx) (*evalValue, er
 	}
 	valBind := &evalValue{isPending: true, exprStr: expr.ValVar}
 	iterCtx := ctx.withForVars(expr.KeyVar, keyBind, expr.ValVar, valBind)
-
-	deps := append([]string{}, collVal.deps...)
 
 	var keyStr string
 	if expr.KeyExpr != nil {
