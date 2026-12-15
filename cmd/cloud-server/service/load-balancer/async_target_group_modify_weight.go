@@ -225,15 +225,8 @@ func (svc *lbSvc) batchUpdateTargetWeightDb(kt *kit.Kit, taskManagementID string
 			logs.Errorf("update task details state failed, err: %v, taskDetails: %+v, rid: %s", err, details, kt.Rid)
 		}
 	}()
-	instExistsMap := make(map[string]struct{}, 0)
 	updateReq := &dataproto.TargetBatchUpdateReq{Targets: []*dataproto.TargetUpdate{}}
 	for _, item := range targets {
-		// 批量修改端口时，需要校验重复的实例ID的问题，否则云端接口也会报错
-		if _, ok := instExistsMap[item.CloudInstID]; ok {
-			return errf.Newf(errf.RecordDuplicated, "duplicate modify same inst(%s) to new_port", item.CloudInstID)
-		}
-
-		instExistsMap[item.CloudInstID] = struct{}{}
 		updateReq.Targets = append(updateReq.Targets, &dataproto.TargetUpdate{
 			ID:     item.ID,
 			Weight: newWeight,

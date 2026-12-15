@@ -389,18 +389,8 @@ func (svc *lbSvc) createTargetGroupRemoveRsTaskDetails(kt *kit.Kit, taskManageme
 func (svc *lbSvc) convTCloudOperateTargetReq(targets []corelb.BaseTarget, lbID, targetGroupID, accountID string,
 	newPort, newWeight *int64) (*hcproto.TCloudBatchOperateTargetReq, error) {
 
-	instExistsMap := make(map[string]struct{})
 	rsReq := &hcproto.TCloudBatchOperateTargetReq{TargetGroupID: targetGroupID, LbID: lbID}
 	for _, item := range targets {
-		// 批量修改端口时，需要校验重复的实例ID的问题，否则云端接口也会报错
-		if cvt.PtrToVal(newPort) > 0 {
-			if _, ok := instExistsMap[item.CloudInstID]; ok {
-				return nil, errf.Newf(errf.RecordDuplicated, "duplicate modify same inst(%s) to new_port: %d",
-					item.CloudInstID, cvt.PtrToVal(newPort))
-			}
-			instExistsMap[item.CloudInstID] = struct{}{}
-		}
-
 		rsReq.RsList = append(rsReq.RsList, &dataproto.TargetBaseReq{
 			ID:                item.ID,
 			IP:                item.IP,

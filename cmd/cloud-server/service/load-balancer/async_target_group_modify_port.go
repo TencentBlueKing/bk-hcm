@@ -29,6 +29,7 @@ import (
 	cslb "hcm/pkg/api/cloud-server/load-balancer"
 	"hcm/pkg/api/cloud-server/task"
 	"hcm/pkg/api/core"
+	corelb "hcm/pkg/api/core/cloud/load-balancer"
 	dataproto "hcm/pkg/api/data-service/cloud"
 	hcproto "hcm/pkg/api/hc-service/load-balancer"
 	ts "hcm/pkg/api/task-server"
@@ -45,6 +46,7 @@ import (
 	cvt "hcm/pkg/tools/converter"
 	"hcm/pkg/tools/counter"
 	"hcm/pkg/tools/hooks/handler"
+	"hcm/pkg/tools/maps"
 	"hcm/pkg/tools/slice"
 )
 
@@ -107,6 +109,11 @@ func (svc *lbSvc) buildModifyTCloudTargetPort(kt *kit.Kit, body json.RawMessage,
 		return nil, errf.NewFromErr(errf.InvalidParameter, err)
 	}
 
+	targets, err := svc.validateModifyTargetPort(kt, tgID, req)
+	if err != nil {
+		return nil, err
+	}
+
 	// 根据目标组ID，获取目标组绑定的监听器、规则列表
 	ruleRelReq := &core.ListReq{
 		Filter: tools.EqualExpression("target_group_id", tgID),
@@ -120,7 +127,7 @@ func (svc *lbSvc) buildModifyTCloudTargetPort(kt *kit.Kit, body json.RawMessage,
 
 	// 该目标组尚未绑定监听器及规则，不需要云端操作
 	if len(ruleRelList.Details) == 0 {
-		if err = svc.batchUpdateTargetPortDb(kt, req); err != nil {
+		if err = svc.batchUpdateTargetPortDb(kt, targets, req.NewPort); err != nil {
 			return nil, err
 		}
 		return &core.FlowStateResult{State: enumor.FlowSuccess}, nil
@@ -129,40 +136,80 @@ func (svc *lbSvc) buildModifyTCloudTargetPort(kt *kit.Kit, body json.RawMessage,
 	return svc.buildModifyTCloudTargetTasksPort(kt, req, ruleRelList.Details[0].LbID, tgID, accountID, bkBizID, vendor)
 }
 
-func (svc *lbSvc) batchUpdateTargetPortDb(kt *kit.Kit, req *cslb.TCloudBatchModifyTargetPortReq) error {
-	tgReq := &core.ListReq{
-		Filter: tools.ContainersExpression("id", req.TargetIDs),
-		Page:   core.NewDefaultBasePage(),
-	}
-	rsList, err := svc.client.DataService().Global.LoadBalancer.ListTarget(kt, tgReq)
+func (svc *lbSvc) validateModifyTargetPort(kt *kit.Kit, tgID string, req *cslb.TCloudBatchModifyTargetPortReq) (
+	[]corelb.BaseTarget, error) {
+
+	uniqueIDs := slice.Unique(req.TargetIDs)
+	targets, err := svc.listTargetsByIDs(kt, uniqueIDs)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if len(rsList.Details) == 0 {
-		return errf.Newf(errf.RecordNotFound, "target_ids: %v is not found", req.TargetIDs)
+	if len(targets) != len(uniqueIDs) {
+		return nil, errf.Newf(errf.RecordNotFound, "target_ids: %v some records not found", uniqueIDs)
 	}
 
-	instExistsMap := make(map[string]struct{}, 0)
-	updateReq := &dataproto.TargetBatchUpdateReq{Targets: []*dataproto.TargetUpdate{}}
-	for _, item := range rsList.Details {
-		// 批量修改端口时，需要校验重复的实例ID的问题，否则云端接口也会报错
-		if _, ok := instExistsMap[item.CloudInstID]; ok {
-			return errf.Newf(errf.RecordDuplicated, "duplicate modify same inst(%s) to new_port", item.CloudInstID)
+	modifyingIDSet := make(map[string]struct{}, len(targets))
+	seenIP := make(map[string]struct{}, len(targets))
+	for _, t := range targets {
+		if t.TargetGroupID != tgID {
+			return nil, errf.Newf(errf.InvalidParameter,
+				"target_id: %s does not belong to target_group_id: %s", t.ID, tgID)
 		}
+		if _, dup := seenIP[t.IP]; dup {
+			conflict := formatTargetConflict(t.IP, t.CloudInstID, req.NewPort)
+			return nil, errf.Newf(errf.RecordDuplicated,
+				"targetGroupID: %s, duplicate modify same host to port: %s", tgID, conflict)
+		}
+		modifyingIDSet[t.ID] = struct{}{}
+		seenIP[t.IP] = struct{}{}
+	}
 
-		instExistsMap[item.CloudInstID] = struct{}{}
-		updateReq.Targets = append(updateReq.Targets, &dataproto.TargetUpdate{
+	if err := svc.checkModifyPortExistingDup(kt, tgID, maps.Keys(seenIP), req.NewPort, modifyingIDSet); err != nil {
+		return nil, err
+	}
+	return targets, nil
+}
+
+func (svc *lbSvc) checkModifyPortExistingDup(kt *kit.Kit, tgID string, ips []string, newPort int64,
+	modifyingIDSet map[string]struct{}) error {
+
+	for _, ipBatch := range slice.Split(ips, constant.BatchOperationMaxLimit) {
+		expr := tools.ExpressionAnd(
+			tools.RuleEqual("target_group_id", tgID),
+			tools.RuleIn("ip", ipBatch),
+			tools.RuleEqual("port", newPort),
+		)
+		existingTargets, err := svc.listAllTargetsByFilter(kt, expr)
+		if err != nil {
+			return err
+		}
+		for _, exist := range existingTargets {
+			if _, isSelf := modifyingIDSet[exist.ID]; isSelf {
+				continue
+			}
+			conflict := formatTargetConflict(exist.IP, exist.CloudInstID, newPort)
+			return errf.Newf(errf.RecordDuplicated,
+				"targetGroupID: %s, target already exists at port: %s", tgID, conflict)
+		}
+	}
+	return nil
+}
+
+func (svc *lbSvc) batchUpdateTargetPortDb(kt *kit.Kit, targets []corelb.BaseTarget, newPort int64) error {
+	updateTargets := make([]*dataproto.TargetUpdate, 0, len(targets))
+	for _, item := range targets {
+		updateTargets = append(updateTargets, &dataproto.TargetUpdate{
 			ID:   item.ID,
-			Port: req.NewPort,
+			Port: newPort,
 		})
 	}
 
 	// 分批更新，每批最多500个，避免超过API限制
-	for _, targetBatch := range slice.Split(updateReq.Targets, int(core.DefaultMaxPageLimit)) {
+	for _, targetBatch := range slice.Split(updateTargets, int(core.DefaultMaxPageLimit)) {
 		batchReq := &dataproto.TargetBatchUpdateReq{
 			Targets: targetBatch,
 		}
-		if err = svc.client.DataService().Global.LoadBalancer.BatchUpdateTarget(kt, batchReq); err != nil {
+		if err := svc.client.DataService().Global.LoadBalancer.BatchUpdateTarget(kt, batchReq); err != nil {
 			logs.Errorf("fail to batch update targets port, err: %v, rid: %s", err, kt.Rid)
 			return err
 		}

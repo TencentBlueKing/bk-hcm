@@ -51,6 +51,7 @@ import (
 	"hcm/pkg/tools/converter"
 	"hcm/pkg/tools/counter"
 	"hcm/pkg/tools/hooks/handler"
+	"hcm/pkg/tools/maps"
 	"hcm/pkg/tools/slice"
 )
 
@@ -106,6 +107,10 @@ func (svc *lbSvc) buildAddTCloudTarget(kt *kit.Kit, bkBizID int64, body json.Raw
 
 	if err := req.Validate(); err != nil {
 		return nil, errf.NewFromErr(errf.InvalidParameter, err)
+	}
+
+	if err := svc.fillMissingCvmTargetIPs(kt, req, accountInfo.AccountID); err != nil {
+		return nil, err
 	}
 
 	// 检查传入的Target是否已存在
@@ -165,33 +170,121 @@ func (svc *lbSvc) buildAddTCloudTarget(kt *kit.Kit, bkBizID int64, body json.Raw
 	return svc.buildAddTCloudTargetTasks(kt, bkBizID, accountInfo, lbIDs[0], targetGroupRsListMap)
 }
 
-func (svc *lbSvc) checkTargetExists(kt *kit.Kit, req *cslb.TCloudTargetBatchCreateReq, accountID string) error {
+// fillMissingCvmTargetIPs fills missing IP for CVM targets using the first private IPv4
+// from local CVM records.
+func (svc *lbSvc) fillMissingCvmTargetIPs(kt *kit.Kit, req *cslb.TCloudTargetBatchCreateReq, accountID string) error {
+	missingTargets := make([]*dataproto.TargetBaseReq, 0)
+	cloudIDs := make([]string, 0)
 	for _, tgItem := range req.TargetGroups {
-		cloudInstIDs := make([]string, 0)
-		ports := make([]int64, 0)
 		for _, item := range tgItem.Targets {
-			cloudInstIDs = append(cloudInstIDs, item.CloudInstID)
-			ports = append(ports, item.Port)
+			if len(item.IP) > 0 {
+				continue
+			}
+			if item.InstType != enumor.CvmInstType {
+				return errf.New(errf.InvalidParameter, "ip is required")
+			}
+			if len(item.CloudInstID) == 0 {
+				return errf.New(errf.InvalidParameter, "cloud_inst_id or ip is required for CVM target")
+			}
+			missingTargets = append(missingTargets, item)
+			cloudIDs = append(cloudIDs, item.CloudInstID)
 		}
-		tgReq := &core.ListReq{
+	}
+	if len(missingTargets) == 0 {
+		return nil
+	}
+
+	cvmIPMap, err := svc.listCvmPrimaryIPMap(kt, accountID, slice.Unique(cloudIDs))
+	if err != nil {
+		return err
+	}
+	for _, item := range missingTargets {
+		ip, ok := cvmIPMap[item.CloudInstID]
+		if !ok {
+			return errf.Newf(errf.InvalidParameter,
+				"cvm(%s) not found or has no private ipv4 address", item.CloudInstID)
+		}
+		item.IP = ip
+	}
+	return nil
+}
+
+func (svc *lbSvc) listCvmPrimaryIPMap(kt *kit.Kit, accountID string, cloudIDs []string) (map[string]string, error) {
+	ipMap := make(map[string]string, len(cloudIDs))
+	for _, batch := range slice.Split(cloudIDs, constant.BatchOperationMaxLimit) {
+		cvmReq := &core.ListReq{
 			Filter: tools.ExpressionAnd(
 				tools.RuleEqual("account_id", accountID),
-				tools.RuleEqual("target_group_id", tgItem.TargetGroupID),
-				tools.RuleIn("cloud_inst_id", cloudInstIDs),
-				tools.RuleIn("port", ports),
+				tools.RuleIn("cloud_id", batch),
 			),
-			Page: core.NewDefaultBasePage(),
+			Fields: []string{"cloud_id", "private_ipv4_addresses"},
+			Page:   core.NewDefaultBasePage(),
 		}
-		rsList, err := svc.client.DataService().Global.LoadBalancer.ListTarget(kt, tgReq)
+		cvmList, err := svc.client.DataService().Global.Cvm.ListCvm(kt, cvmReq)
+		if err != nil {
+			logs.Errorf("list cvm failed, err: %v, accountID: %s, cloudIDs: %v, rid: %s",
+				err, accountID, batch, kt.Rid)
+			return nil, err
+		}
+		for _, cvm := range cvmList.Details {
+			if len(cvm.PrivateIPv4Addresses) == 0 {
+				continue
+			}
+			ipMap[cvm.CloudID] = cvm.PrivateIPv4Addresses[0]
+		}
+	}
+	return ipMap, nil
+}
+
+func (svc *lbSvc) checkTargetExists(kt *kit.Kit, req *cslb.TCloudTargetBatchCreateReq, accountID string) error {
+	for _, tgItem := range req.TargetGroups {
+		reqKeySet := make(map[targetIPPortKey]struct{}, len(tgItem.Targets))
+		ipSet := make(map[string]struct{}, len(tgItem.Targets))
+		for _, item := range tgItem.Targets {
+			if len(item.IP) == 0 {
+				return errf.New(errf.InvalidParameter, "ip is required")
+			}
+			key := targetIPPortKey{ip: item.IP, port: item.Port}
+			if _, exists := reqKeySet[key]; exists {
+				conflict := formatTargetConflict(item.IP, item.CloudInstID, item.Port)
+				return errf.Newf(errf.RecordDuplicated,
+					"targetGroupID: %s, duplicate target in request: %s", tgItem.TargetGroupID, conflict)
+			}
+			reqKeySet[key] = struct{}{}
+			ipSet[item.IP] = struct{}{}
+		}
+		if err := svc.checkExistingTargetsDup(kt, accountID, tgItem.TargetGroupID,
+			maps.Keys(ipSet), reqKeySet); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (svc *lbSvc) checkExistingTargetsDup(kt *kit.Kit, accountID, tgID string, uniqueIPs []string,
+	reqKeySet map[targetIPPortKey]struct{}) error {
+
+	for _, ipBatch := range slice.Split(uniqueIPs, constant.BatchOperationMaxLimit) {
+		expr := tools.ExpressionAnd(
+			tools.RuleEqual("account_id", accountID),
+			tools.RuleEqual("target_group_id", tgID),
+			tools.RuleIn("ip", ipBatch),
+		)
+		existingTargets, err := svc.listAllTargetsByFilter(kt, expr)
 		if err != nil {
 			return err
 		}
-		if len(rsList.Details) > 0 {
-			tmpCloudInstIds := slice.Unique(slice.Map(rsList.Details, func(target corelb.BaseTarget) string {
-				return target.CloudInstID
-			}))
-			return errf.Newf(errf.RecordDuplicated, "targetGroupID: %s, cloudInstIDs: %v has exist",
-				tgItem.TargetGroupID, tmpCloudInstIds)
+		conflicts := make([]string, 0)
+		for _, exist := range existingTargets {
+			key := targetIPPortKey{ip: exist.IP, port: exist.Port}
+			if _, dup := reqKeySet[key]; !dup {
+				continue
+			}
+			conflicts = append(conflicts, formatTargetConflict(exist.IP, exist.CloudInstID, exist.Port))
+		}
+		if len(conflicts) > 0 {
+			return errf.Newf(errf.RecordDuplicated, "targetGroupID: %s, duplicate targets: %v already exist",
+				tgID, conflicts)
 		}
 	}
 	return nil
