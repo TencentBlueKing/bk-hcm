@@ -95,8 +95,8 @@ func (d *IacRepositoryDao) BatchCreateWithTx(kt *kit.Kit, tx *sqlx.Tx, models []
 func (d *IacRepositoryDao) UpdateWithTx(kt *kit.Kit, tx *sqlx.Tx, filterExpr *filter.Expression,
 	model *tableiac.IacRepositoryTable) error {
 
-	if filterExpr == nil {
-		return errf.New(errf.InvalidParameter, "filter expr is nil")
+	if filterExpr.IsEmpty() {
+		return errf.New(errf.InvalidParameter, "filter expr is required and cannot be empty")
 	}
 	if model == nil {
 		return errf.New(errf.InvalidParameter, "iac repository update model is nil")
@@ -115,8 +115,7 @@ func (d *IacRepositoryDao) UpdateWithTx(kt *kit.Kit, tx *sqlx.Tx, filterExpr *fi
 
 	opts := utils.NewFieldOptions().
 		AddIgnoredFields(types.DefaultIgnoredFields...).
-		AddIgnoredFields("bk_biz_id").
-		AddBlankedFields("memo")
+		AddIgnoredFields("bk_biz_id")
 
 	setExpr, toUpdate, err := utils.RearrangeSQLDataWithOption(model, opts)
 	if err != nil {
@@ -125,11 +124,15 @@ func (d *IacRepositoryDao) UpdateWithTx(kt *kit.Kit, tx *sqlx.Tx, filterExpr *fi
 	}
 
 	sql := fmt.Sprintf(`UPDATE %s %s %s`, model.TableName(), setExpr, whereExpr)
-	_, err = d.Orm.ModifySQLOpts(orm.NewInjectTenantIDOpt(kt.TenantID)).Txn(tx).Update(
+	effected, err := d.Orm.ModifySQLOpts(orm.NewInjectTenantIDOpt(kt.TenantID)).Txn(tx).Update(
 		kt.Ctx, sql, tools.MapMerge(toUpdate, whereValue))
 	if err != nil {
 		logs.ErrorJson("update iac_repository failed, filter: %v, err: %v, rid: %s", filterExpr, err, kt.Rid)
 		return err
+	}
+	if effected == 0 {
+		logs.ErrorJson("update iac_repository, but record not found, filter: %v, rid: %s", filterExpr, kt.Rid)
+		return errf.New(errf.RecordNotFound, orm.ErrRecordNotFound.Error())
 	}
 
 	return nil
@@ -137,8 +140,8 @@ func (d *IacRepositoryDao) UpdateWithTx(kt *kit.Kit, tx *sqlx.Tx, filterExpr *fi
 
 // DeleteWithTx 在事务中按过滤条件删除 iac_repository 记录。
 func (d *IacRepositoryDao) DeleteWithTx(kt *kit.Kit, tx *sqlx.Tx, expr *filter.Expression) error {
-	if expr == nil {
-		return errf.New(errf.InvalidParameter, "filter expr is required")
+	if expr.IsEmpty() {
+		return errf.New(errf.InvalidParameter, "filter expr is required and cannot be empty")
 	}
 
 	whereExpr, whereValue, err := expr.SQLWhereExpr(tools.DefaultSqlWhereOption)

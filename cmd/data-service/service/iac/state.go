@@ -36,6 +36,7 @@ import (
 	tabletypes "hcm/pkg/dal/table/types"
 	"hcm/pkg/logs"
 	"hcm/pkg/rest"
+	"hcm/pkg/tools/slice"
 
 	"github.com/jmoiron/sqlx"
 )
@@ -65,9 +66,10 @@ func (svc *service) BatchCreateIacState(cts *rest.Contexts) (any, error) {
 		if len(deposed) == 0 {
 			deposed = tabletypes.JsonField(constant.IacStateEmptyDeposedJSON)
 		}
-		current := item.Current
-		if len(current) == 0 {
-			current = tabletypes.JsonField(constant.IacStateNullJSON)
+		var current *tabletypes.JsonField
+		if len(item.Current) > 0 && !item.Current.IsNull() {
+			cur := item.Current
+			current = &cur
 		}
 		importFromSpecID := item.ImportFromSpecID
 		models = append(models, tableiac.IacStateTable{
@@ -119,10 +121,15 @@ func (svc *service) BatchUpdateIacState(cts *rest.Contexts) (any, error) {
 
 	_, err := svc.dao.Txn().AutoTxn(cts.Kit, func(txn *sqlx.Tx, opt *orm.TxnOption) (any, error) {
 		for _, item := range req.Items {
+			var current *tabletypes.JsonField
+			if len(item.Current) > 0 {
+				cur := item.Current
+				current = &cur
+			}
 			model := &tableiac.IacStateTable{
 				BlockID:          item.BlockID,
 				Kind:             item.Kind,
-				Current:          item.Current,
+				Current:          current,
 				Deposed:          item.Deposed,
 				LastFlowID:       item.LastFlowID,
 				ImportFromSpecID: item.ImportFromSpecID,
@@ -156,15 +163,43 @@ func (svc *service) BatchDeleteIacState(cts *rest.Contexts) (any, error) {
 		return nil, errf.NewFromErr(errf.InvalidParameter, err)
 	}
 
+	delIDs := make([]string, 0)
+	listOpt := &types.ListOption{
+		Fields: []string{"id"},
+		Filter: req.Filter,
+		Page:   core.NewDefaultBasePage(),
+	}
+	for {
+		listResp, err := svc.dao.IacState().List(cts.Kit, listOpt)
+		if err != nil {
+			logs.Errorf("list iac state before delete failed, err: %v, rid: %s", err, cts.Kit.Rid)
+			return nil, errf.NewFromErr(errf.Aborted, err)
+		}
+		for i := range listResp.Details {
+			delIDs = append(delIDs, listResp.Details[i].ID)
+		}
+		if uint(len(listResp.Details)) < core.DefaultMaxPageLimit {
+			break
+		}
+		listOpt.Page.Start += uint32(core.DefaultMaxPageLimit)
+	}
+	if len(delIDs) == 0 {
+		return nil, nil
+	}
+
 	_, err := svc.dao.Txn().AutoTxn(cts.Kit, func(txn *sqlx.Tx, opt *orm.TxnOption) (any, error) {
-		if err := svc.dao.IacState().DeleteWithTx(cts.Kit, txn, req.Filter); err != nil {
-			logs.Errorf("delete iac state in db failed, err: %v, rid: %s", err, cts.Kit.Rid)
-			return nil, err
+		for _, batchIDs := range slice.Split(delIDs, constant.BatchOperationMaxLimit) {
+			delFilter := tools.ContainersExpression("id", batchIDs)
+			if err := svc.dao.IacState().DeleteWithTx(cts.Kit, txn, delFilter); err != nil {
+				logs.Errorf("delete iac state in db failed, err: %v, delIDs: %v, rid: %s", err, batchIDs, cts.Kit.Rid)
+				return nil, err
+			}
 		}
 		return nil, nil
 	})
 	if err != nil {
-		logs.Errorf("batch delete iac state transaction failed, err: %v, rid: %s", err, cts.Kit.Rid)
+		logs.Errorf("batch delete iac state transaction failed, err: %v, delIDs: %v, rid: %s",
+			err, delIDs, cts.Kit.Rid)
 		return nil, errf.NewFromErr(errf.Aborted, err)
 	}
 
@@ -207,8 +242,8 @@ func (svc *service) ListIacState(cts *rest.Contexts) (any, error) {
 
 func convertTableToIacState(row *tableiac.IacStateTable) coreiac.IacState {
 	var currentPtr *tabletypes.JsonField
-	if len(row.Current) > 0 && !row.Current.IsNull() {
-		cur := row.Current
+	if row.Current != nil && len(*row.Current) > 0 && !row.Current.IsNull() {
+		cur := *row.Current
 		currentPtr = &cur
 	}
 

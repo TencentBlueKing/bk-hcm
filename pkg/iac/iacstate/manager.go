@@ -53,21 +53,11 @@ func NewStateManager(dataCli *dataservice.Client) (*StateManager, error) {
 	return &StateManager{dataCli: dataCli}, nil
 }
 
-func (m *StateManager) ensureClient() error {
-	if m.dataCli == nil || m.dataCli.Global == nil || m.dataCli.Global.IacState == nil {
-		return errf.New(errf.Aborted, "iac state data client is not initialized")
-	}
-	return nil
-}
-
 // GetRepositoryStates 查询仓库下已生效的受管状态记录（默认排除暂存态记录）。
 // 当 blockIDs 为空时全量分页拉取，非空时按 block_id 分批定向拉取；无匹配记录时返回 (nil, nil)。
 func (m *StateManager) GetRepositoryStates(kt *kit.Kit, repositoryID string, blockIDs []string) (
 	[]*StateRecord, error) {
 
-	if err := m.ensureClient(); err != nil {
-		return nil, err
-	}
 	if len(repositoryID) == 0 {
 		return nil, errf.New(errf.InvalidParameter, "repository_id is required")
 	}
@@ -80,18 +70,13 @@ func (m *StateManager) GetRepositoryStates(kt *kit.Kit, repositoryID string, blo
 	expr := tools.ExpressionAnd(tools.RuleEqual("repository_id", repositoryID),
 		tools.RuleEqual("import_from_spec_id", ""))
 
-	// 按 id 升序翻页，offset 才不会跨页漏行或重复。
+	// 默认分页按 id 升序翻页，避免跨页漏行或重复。
 	var result []*StateRecord
-	var start uint32
+	page := core.NewDefaultBasePage()
 	for {
 		resp, err := m.dataCli.Global.IacState.List(kt, &dataiac.IacStateListReq{
 			Filter: expr,
-			Page: &core.BasePage{
-				Start: start,
-				Limit: core.DefaultMaxPageLimit,
-				Sort:  "id",
-				Order: core.Ascending,
-			},
+			Page:   page,
 		})
 		if err != nil {
 			logs.Errorf("list iac state for repository failed, repository_id: %s, err: %v, rid: %s",
@@ -112,7 +97,7 @@ func (m *StateManager) GetRepositoryStates(kt *kit.Kit, repositoryID string, blo
 		if uint(len(resp.Details)) < core.DefaultMaxPageLimit {
 			break
 		}
-		start += uint32(core.DefaultMaxPageLimit)
+		page.Start += uint32(core.DefaultMaxPageLimit)
 	}
 
 	// 空仓库返回 nil，调用方用 nil 判断没有 state。
@@ -133,12 +118,7 @@ func (m *StateManager) listRepositoryStatesByBlockIDs(kt *kit.Kit, repositoryID 
 			tools.RuleEqual("import_from_spec_id", ""), tools.RuleIn("block_id", batch))
 		resp, err := m.dataCli.Global.IacState.List(kt, &dataiac.IacStateListReq{
 			Filter: expr,
-			Page: &core.BasePage{
-				Start: 0,
-				Limit: core.DefaultMaxPageLimit,
-				Sort:  "id",
-				Order: core.Ascending,
-			},
+			Page:   core.NewDefaultBasePage(),
 		})
 		if err != nil {
 			logs.Errorf("list iac states by block_ids failed, repository_id: %s, err: %v, rid: %s",
@@ -168,9 +148,6 @@ func (m *StateManager) listRepositoryStatesByBlockIDs(kt *kit.Kit, repositoryID 
 func (m *StateManager) GetDependencyStates(kt *kit.Kit, repositoryID string, blockIDs []string) (
 	map[string]map[string]any, error) {
 
-	if err := m.ensureClient(); err != nil {
-		return nil, err
-	}
 	if len(repositoryID) == 0 {
 		return nil, errf.New(errf.InvalidParameter, "repository_id is required")
 	}
@@ -211,9 +188,6 @@ func (m *StateManager) GetDependencyStates(kt *kit.Kit, repositoryID string, blo
 
 // UpsertAppliedState 写回已执行的资源或数据源实例状态，支持先建后删轮转、import 前缀剥离与半成品状态落库。
 func (m *StateManager) UpsertAppliedState(kt *kit.Kit, req *UpsertAppliedReq) error {
-	if err := m.ensureClient(); err != nil {
-		return err
-	}
 	if err := req.Validate(); err != nil {
 		return errf.NewFromErr(errf.InvalidParameter, err)
 	}
@@ -315,9 +289,6 @@ func (m *StateManager) updateAppliedState(kt *kit.Kit, req *UpsertAppliedReq, bl
 
 // RemoveDestroyedState 清理已销毁的实例状态，按需仅清除指定 deposed 键、置 current 为 NULL 或物理删除整行。
 func (m *StateManager) RemoveDestroyedState(kt *kit.Kit, req *RemoveDestroyedReq) error {
-	if err := m.ensureClient(); err != nil {
-		return err
-	}
 	if err := req.Validate(); err != nil {
 		return errf.NewFromErr(errf.InvalidParameter, err)
 	}

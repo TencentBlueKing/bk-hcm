@@ -118,14 +118,7 @@ type IacSpecNodeUpdateField struct {
 
 // Validate 校验 IacSpecNodeUpdateField。
 func (req *IacSpecNodeUpdateField) Validate() error {
-	if err := validator.Validate.Struct(req); err != nil {
-		return err
-	}
-	if req.ParentID == "" && req.NodeName == "" && req.ChildrenNodeIDs == nil && req.FileSize == nil &&
-		req.Content == nil {
-		return errors.New("at least one updatable field must be set")
-	}
-	return nil
+	return validator.Validate.Struct(req)
 }
 
 // IacSpecNodeBatchDeleteReq 批量删除 iac_spec_node 请求。
@@ -135,7 +128,13 @@ type IacSpecNodeBatchDeleteReq struct {
 
 // Validate 校验 IacSpecNodeBatchDeleteReq。
 func (req *IacSpecNodeBatchDeleteReq) Validate() error {
-	return validator.Validate.Struct(req)
+	if err := validator.Validate.Struct(req); err != nil {
+		return err
+	}
+	if req.Filter.IsEmpty() {
+		return errors.New("filter rules cannot be empty")
+	}
+	return nil
 }
 
 // IacSpecNodeListReq 列表查询 iac_spec_node 请求。

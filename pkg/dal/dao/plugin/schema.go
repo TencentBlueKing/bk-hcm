@@ -126,9 +126,14 @@ func (d *IacPluginSchemaDao) UpdateWithTx(kt *kit.Kit, tx *sqlx.Tx, filterExpr *
 	}
 
 	sql := fmt.Sprintf(`UPDATE %s %s %s`, model.TableName(), setExpr, whereExpr)
-	if _, err = d.Orm.Txn(tx).Update(kt.Ctx, sql, tools.MapMerge(toUpdate, whereValue)); err != nil {
+	effected, err := d.Orm.Txn(tx).Update(kt.Ctx, sql, tools.MapMerge(toUpdate, whereValue))
+	if err != nil {
 		logs.ErrorJson("update iac_plugin_schema failed, filter: %v, err: %v, rid: %s", filterExpr, err, kt.Rid)
 		return err
+	}
+	if effected == 0 {
+		logs.ErrorJson("update iac_plugin_schema, but record not found, filter: %v, rid: %s", filterExpr, kt.Rid)
+		return errf.New(errf.RecordNotFound, orm.ErrRecordNotFound.Error())
 	}
 
 	return nil

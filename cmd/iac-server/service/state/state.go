@@ -34,6 +34,7 @@ import (
 	iacproto "hcm/pkg/api/iac-server"
 	"hcm/pkg/client"
 	"hcm/pkg/criteria/constant"
+	"hcm/pkg/criteria/enumor"
 	"hcm/pkg/criteria/errf"
 	"hcm/pkg/dal/dao/tools"
 	"hcm/pkg/iac/iacstate"
@@ -49,19 +50,13 @@ import (
 
 type service struct {
 	client     *client.ClientSet
-	resolver   *logicstate.SchemaResolver
 	authorizer auth.Authorizer
 }
 
 // InitService 初始化并注册受管资源状态查询与删除路由。
 func InitService(cap *capability.Capability) {
-	var resolver *logicstate.SchemaResolver
-	if cap.ApiClient != nil {
-		resolver, _ = logicstate.NewSchemaResolver(cap.ApiClient)
-	}
 	svc := &service{
 		client:     cap.ApiClient,
-		resolver:   resolver,
 		authorizer: cap.Authorizer,
 	}
 
@@ -86,6 +81,10 @@ func (svc *service) ListState(cts *rest.Contexts) (any, error) {
 	}
 	if err := req.Validate(); err != nil {
 		logs.Errorf("list iac state validate request failed, err: %v, rid: %s", err, cts.Kit.Rid)
+		return nil, errf.NewFromErr(errf.InvalidParameter, err)
+	}
+	if err := req.Page.Validate(core.NewDefaultPageOption()); err != nil {
+		logs.Errorf("list iac state validate page failed, err: %v, rid: %s", err, cts.Kit.Rid)
 		return nil, errf.NewFromErr(errf.InvalidParameter, err)
 	}
 
@@ -172,7 +171,7 @@ func (svc *service) GetState(cts *rest.Contexts) (any, error) {
 		if b, ok := reqBlocks[key]; ok {
 			return b, nil
 		}
-		b, resolveErr := svc.resolver.ResolveBlock(cts.Kit, row.Kind, obj.Plugin, obj.Type)
+		b, resolveErr := svc.getSchemaBlock(cts.Kit, row.Kind, obj.Plugin, obj.Type)
 		if resolveErr != nil {
 			return nil, resolveErr
 		}
@@ -278,18 +277,7 @@ func (svc *service) authorizeRepositoryDelete(kt *kit.Kit, repo *coreiac.IacRepo
 	return nil
 }
 
-func (svc *service) ensureDataClient() error {
-	if svc.client == nil || svc.client.DataService() == nil || svc.client.DataService().Global == nil {
-		return errf.New(errf.Aborted, "iac data service client is not initialized")
-	}
-	return nil
-}
-
 func (svc *service) loadRepository(kt *kit.Kit, repositoryID string) (*coreiac.IacRepository, error) {
-	if err := svc.ensureDataClient(); err != nil {
-		return nil, err
-	}
-
 	res, err := svc.client.DataService().Global.IacRepository.List(kt, &dataiac.IacRepositoryListReq{
 		Filter: tools.EqualExpression("id", repositoryID),
 		Page:   &core.BasePage{Start: 0, Limit: 1},
@@ -305,13 +293,9 @@ func (svc *service) loadRepository(kt *kit.Kit, repositoryID string) (*coreiac.I
 }
 
 func (svc *service) ensureRepositoryExists(kt *kit.Kit, repositoryID string) error {
-	if err := svc.ensureDataClient(); err != nil {
-		return err
-	}
-
 	res, err := svc.client.DataService().Global.IacRepository.List(kt, &dataiac.IacRepositoryListReq{
 		Filter: tools.EqualExpression("id", repositoryID),
-		Page:   &core.BasePage{Count: true},
+		Page:   core.NewCountPage(),
 	})
 	if err != nil {
 		logs.Errorf("check iac repository exists failed, repository_id: %s, err: %v, rid: %s",
@@ -422,4 +406,58 @@ func decodeStateRowObjects(row *coreiac.IacState) (*iacstate.StateObject, map[st
 	}
 
 	return currentObj, deposedMap, nil
+}
+
+// getSchemaBlock 查询指定插件的启用版本，并获取对应资源或数据源类型的 SchemaBlock。
+func (svc *service) getSchemaBlock(kt *kit.Kit, kind enumor.IacStateKind, pluginName, typeName string) (
+	*tfjson.SchemaBlock, error) {
+
+	if len(pluginName) == 0 || len(typeName) == 0 {
+		return nil, errf.New(errf.InvalidParameter, "plugin and type are required for schema lookup")
+	}
+
+	pluginRes, err := svc.client.DataService().Global.IaCPlugin.List(kt, &core.ListReq{
+		Filter: tools.ExpressionAnd(tools.RuleEqual("plugin_name", pluginName),
+			tools.RuleEqual("state", enumor.IaCPluginStateEnabled)),
+		Page: &core.BasePage{Start: 0, Limit: 1},
+	})
+	if err != nil {
+		logs.Errorf("list enabled iac plugin failed, plugin: %s, err: %v, rid: %s", pluginName, err, kt.Rid)
+		return nil, errf.NewFromErr(errf.Aborted, err)
+	}
+	if pluginRes == nil || len(pluginRes.Details) == 0 {
+		logs.Errorf("enabled iac plugin not found, plugin: %s, rid: %s", pluginName, kt.Rid)
+		return nil, errf.Newf(errf.RecordNotFound, "enabled plugin %q not found", pluginName)
+	}
+
+	pluginVersion := pluginRes.Details[0].PluginVersion
+	schema, err := svc.client.HCService().IaCPlugin.GetSchema(kt, pluginName, pluginVersion)
+	if err != nil {
+		logs.Errorf("get plugin schema from hc-service failed, plugin: %s, version: %s, err: %v, rid: %s",
+			pluginName, pluginVersion, err, kt.Rid)
+		return nil, errf.NewFromErr(errf.Aborted, err)
+	}
+	if schema == nil {
+		return nil, errf.Newf(errf.RecordNotFound, "schema for plugin %q version %q is empty",
+			pluginName, pluginVersion)
+	}
+
+	var target *tfjson.Schema
+	switch kind {
+	case enumor.IacStateKindResource:
+		target = schema.ResourceSchemas[typeName]
+	case enumor.IacStateKindData:
+		target = schema.DataSourceSchemas[typeName]
+	default:
+		return nil, errf.Newf(errf.InvalidParameter, "unsupported iac state kind: %s", kind)
+	}
+
+	if target == nil || target.Block == nil {
+		logs.Errorf("schema block not found, plugin: %s, version: %s, kind: %s, type: %s, rid: %s",
+			pluginName, pluginVersion, kind, typeName, kt.Rid)
+		return nil, errf.Newf(errf.RecordNotFound,
+			"schema block not found for plugin %q kind %q type %q", pluginName, kind, typeName)
+	}
+
+	return target.Block, nil
 }

@@ -111,17 +111,10 @@ func (req *IacStateUpdateField) Validate() error {
 	if err := validator.Validate.Struct(req); err != nil {
 		return err
 	}
-	if req.BlockID == "" && req.Kind == "" && req.Current == "" &&
-		req.Deposed == "" && req.LastFlowID == "" && req.ImportFromSpecID == nil {
-		return errors.New("at least one updatable field must be set")
-	}
 	if req.Kind != "" {
 		if err := req.Kind.Validate(); err != nil {
 			return err
 		}
-	}
-	if req.ImportFromSpecID != nil && len(*req.ImportFromSpecID) > 64 {
-		return errors.New("import_from_spec_id length must be <= 64")
 	}
 	return nil
 }
@@ -133,7 +126,13 @@ type IacStateBatchDeleteReq struct {
 
 // Validate 校验 IacStateBatchDeleteReq。
 func (req *IacStateBatchDeleteReq) Validate() error {
-	return validator.Validate.Struct(req)
+	if err := validator.Validate.Struct(req); err != nil {
+		return err
+	}
+	if req.Filter.IsEmpty() {
+		return errors.New("filter rules cannot be empty")
+	}
+	return nil
 }
 
 // IacStateListReq 列表查询 iac_state 请求。

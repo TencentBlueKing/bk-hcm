@@ -54,7 +54,7 @@ type IacStateTable struct {
 	RepositoryID     string              `db:"repository_id" json:"repository_id" validate:"lte=64"`
 	BlockID          string              `db:"block_id" json:"block_id" validate:"lte=512"`
 	Kind             enumor.IacStateKind `db:"kind" json:"kind" validate:"lte=32"`
-	Current          types.JsonField     `db:"current" json:"current"`
+	Current          *types.JsonField    `db:"current" json:"current"`
 	Deposed          types.JsonField     `db:"deposed" json:"deposed"`
 	LastFlowID       string              `db:"last_flow_id" json:"last_flow_id" validate:"lte=64"`
 	ImportFromSpecID *string             `db:"import_from_spec_id" json:"import_from_spec_id"`

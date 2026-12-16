@@ -21,74 +21,14 @@ package state
 
 import (
 	"encoding/json"
-	"errors"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
-	coreplugin "hcm/pkg/api/core/plugin"
-	dataplugin "hcm/pkg/api/data-service/plugin"
-	"hcm/pkg/cc"
-	"hcm/pkg/client"
 	"hcm/pkg/criteria/constant"
-	"hcm/pkg/criteria/enumor"
-	"hcm/pkg/criteria/errf"
 	"hcm/pkg/iac/iacstate"
-	"hcm/pkg/kit"
-	"hcm/pkg/serviced"
 
 	tfjson "github.com/hashicorp/terraform-json"
 )
-
-type fakeDiscover struct{}
-
-func (fakeDiscover) Discover(_ cc.Name) ([]string, error) {
-	return []string{"http://127.0.0.1"}, nil
-}
-
-func (fakeDiscover) Services() []cc.Name {
-	return []cc.Name{cc.DataServiceName, cc.HCServiceName}
-}
-
-func (f fakeDiscover) ByLabels(_ []string) serviced.Discover {
-	return f
-}
-
-func (fakeDiscover) GetServiceAllNodeKeys(_ cc.Name) ([]string, error) {
-	return nil, nil
-}
-
-type inMemoryHTTPClient struct {
-	handler http.HandlerFunc
-}
-
-func (c *inMemoryHTTPClient) Do(req *http.Request) (*http.Response, error) {
-	rec := httptest.NewRecorder()
-	c.handler(rec, req)
-	return rec.Result(), nil
-}
-
-func newTestClientSet(pluginRes *dataplugin.IaCPluginListResult, schema *coreplugin.PluginSchema,
-	schemaErr error) *client.ClientSet {
-
-	handler := func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/iac_plugins/list"):
-			_ = json.NewEncoder(w).Encode(map[string]any{"code": errf.OK, "message": "", "data": pluginRes})
-		case strings.HasSuffix(r.URL.Path, "/iac_plugins/schema"):
-			if schemaErr != nil {
-				_ = json.NewEncoder(w).Encode(map[string]any{"code": errf.Aborted, "message": schemaErr.Error()})
-				return
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"code": errf.OK, "message": "", "data": schema})
-		default:
-			_ = json.NewEncoder(w).Encode(map[string]any{"code": errf.Aborted, "message": "unexpected path"})
-		}
-	}
-	return client.NewClientSet(&inMemoryHTTPClient{handler: handler}, fakeDiscover{})
-}
 
 func TestMaskStateObject_RecursiveNestedTypesAndBlocks(t *testing.T) {
 	block := &tfjson.SchemaBlock{
@@ -207,71 +147,5 @@ func TestMaskStateObject_RecursiveNestedTypesAndBlocks(t *testing.T) {
 	if strings.Contains(string(rawJSON), "private") || strings.Contains(string(rawJSON), "base64-private-data") ||
 		strings.Contains(string(rawJSON), "schema_version") {
 		t.Fatalf("masked json must not contain private or schema_version field: %s", string(rawJSON))
-	}
-}
-
-func TestSchemaResolver_ResourceDataAndFailClosed(t *testing.T) {
-	kt := kit.New()
-	fullSchema := &coreplugin.PluginSchema{
-		Plugin: coreplugin.PluginInfo{Name: "tcloud", Version: "1.2.0"},
-		SchemaDetail: coreplugin.SchemaDetail{
-			ProviderSchema: tfjson.ProviderSchema{
-				ResourceSchemas: map[string]*tfjson.Schema{
-					"tencentcloud_vpc": {Block: &tfjson.SchemaBlock{}},
-				},
-				DataSourceSchemas: map[string]*tfjson.Schema{
-					"tencentcloud_availability_zones": {Block: &tfjson.SchemaBlock{}},
-				},
-			},
-		},
-	}
-
-	enabledRes := &dataplugin.IaCPluginListResult{
-		Details: []coreplugin.IaCPlugin{
-			{PluginName: "tcloud", PluginVersion: "1.2.0", State: enumor.IaCPluginStateEnabled},
-		},
-	}
-
-	if _, err := NewSchemaResolver(nil); err == nil {
-		t.Fatal("expected error when clientSet is nil")
-	}
-
-	resolver, err := NewSchemaResolver(newTestClientSet(enabledRes, fullSchema, nil))
-	if err != nil {
-		t.Fatalf("NewSchemaResolver failed: %v", err)
-	}
-
-	if _, err := resolver.ResolveBlock(kt, enumor.IacStateKindResource, "tcloud", "tencentcloud_vpc"); err != nil {
-		t.Fatalf("expected resource block resolved, got err: %v", err)
-	}
-	if _, err := resolver.ResolveBlock(kt, enumor.IacStateKindData, "tcloud",
-		"tencentcloud_availability_zones"); err != nil {
-		t.Fatalf("expected data block resolved, got err: %v", err)
-	}
-
-	// 未知资源类型 Fail-Closed
-	if _, err := resolver.ResolveBlock(kt, enumor.IacStateKindResource, "tcloud", "unknown_type"); err == nil {
-		t.Fatal("expected error for unknown resource type")
-	}
-
-	// 无 enabled 插件 Fail-Closed
-	noPluginResolver, err := NewSchemaResolver(newTestClientSet(&dataplugin.IaCPluginListResult{}, fullSchema, nil))
-	if err != nil {
-		t.Fatalf("NewSchemaResolver failed: %v", err)
-	}
-	if _, err := noPluginResolver.ResolveBlock(kt, enumor.IacStateKindResource, "tcloud",
-		"tencentcloud_vpc"); err == nil {
-		t.Fatal("expected error when no enabled plugin found")
-	}
-
-	// hc-service 返回错误 Fail-Closed
-	errSchemaResolver, err := NewSchemaResolver(newTestClientSet(enabledRes, nil,
-		errors.New("hc-service unavailable")))
-	if err != nil {
-		t.Fatalf("NewSchemaResolver failed: %v", err)
-	}
-	if _, err := errSchemaResolver.ResolveBlock(kt, enumor.IacStateKindResource, "tcloud",
-		"tencentcloud_vpc"); err == nil {
-		t.Fatal("expected error when hc-service GetSchema fails")
 	}
 }

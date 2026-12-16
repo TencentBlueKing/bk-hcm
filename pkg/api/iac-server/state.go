@@ -23,29 +23,13 @@ package iacproto
 import (
 	"hcm/pkg/api/core"
 	"hcm/pkg/criteria/enumor"
-	"hcm/pkg/criteria/validator"
-	"hcm/pkg/runtime/filter"
 )
 
 // ListStateReq 查询仓库下受管资源状态摘要列表请求。
-type ListStateReq struct {
-	Filter *filter.Expression `json:"filter"`
-	Page   *core.BasePage     `json:"page" validate:"required"`
-}
-
-// Validate 校验 ListStateReq。
-func (req *ListStateReq) Validate() error {
-	if err := validator.Validate.Struct(req); err != nil {
-		return err
-	}
-	return req.Page.Validate(core.NewDefaultPageOption())
-}
+type ListStateReq = core.ListReq
 
 // ListStateResp 查询仓库下受管资源状态摘要列表响应数据。
-type ListStateResp struct {
-	Count   uint64          `json:"count,omitempty"`
-	Details []StateListItem `json:"details,omitempty"`
-}
+type ListStateResp = core.ListResultT[StateListItem]
 
 // StateListItem 受管资源状态列表摘要条目，不含敏感属性载荷。
 type StateListItem struct {

@@ -108,9 +108,6 @@ func (req *IacSpecUpdateField) Validate() error {
 	if err := validator.Validate.Struct(req); err != nil {
 		return err
 	}
-	if req.Status == "" && req.LastRunID == "" && req.Memo == nil {
-		return errors.New("at least one of status, last_run_id, memo must be set")
-	}
 	if req.Status != "" {
 		if err := req.Status.Validate(); err != nil {
 			return err
@@ -126,7 +123,13 @@ type IacSpecBatchDeleteReq struct {
 
 // Validate 校验 IacSpecBatchDeleteReq。
 func (req *IacSpecBatchDeleteReq) Validate() error {
-	return validator.Validate.Struct(req)
+	if err := validator.Validate.Struct(req); err != nil {
+		return err
+	}
+	if req.Filter.IsEmpty() {
+		return errors.New("filter rules cannot be empty")
+	}
+	return nil
 }
 
 // IacSpecListReq 列表查询 iac_spec 请求。

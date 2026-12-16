@@ -105,9 +105,6 @@ func (req *IacRepositoryUpdateField) Validate() error {
 	if err := validator.Validate.Struct(req); err != nil {
 		return err
 	}
-	if req.Name == "" && req.LatestVersion == "" && req.LastExecVersion == "" && req.Memo == nil {
-		return errors.New("at least one of name, latest_version, last_exec_version, memo must be set")
-	}
 	return validator.ValidateMemo(req.Memo, false)
 }
 
@@ -118,7 +115,13 @@ type IacRepositoryBatchDeleteReq struct {
 
 // Validate 校验 IacRepositoryBatchDeleteReq。
 func (req *IacRepositoryBatchDeleteReq) Validate() error {
-	return validator.Validate.Struct(req)
+	if err := validator.Validate.Struct(req); err != nil {
+		return err
+	}
+	if req.Filter.IsEmpty() {
+		return errors.New("filter rules cannot be empty")
+	}
+	return nil
 }
 
 // IacRepositoryListReq 列表查询 iac_repository 请求。

@@ -27,6 +27,7 @@ import (
 	"hcm/pkg/api/core"
 	coreiac "hcm/pkg/api/core/iac"
 	dataiac "hcm/pkg/api/data-service/iac"
+	"hcm/pkg/criteria/constant"
 	"hcm/pkg/criteria/errf"
 	"hcm/pkg/dal/dao/orm"
 	"hcm/pkg/dal/dao/tools"
@@ -35,6 +36,7 @@ import (
 	"hcm/pkg/logs"
 	"hcm/pkg/rest"
 	"hcm/pkg/tools/converter"
+	"hcm/pkg/tools/slice"
 
 	"github.com/jmoiron/sqlx"
 )
@@ -147,15 +149,44 @@ func (svc *service) BatchDeleteIacSpecNode(cts *rest.Contexts) (any, error) {
 		return nil, errf.NewFromErr(errf.InvalidParameter, err)
 	}
 
+	delIDs := make([]string, 0)
+	listOpt := &types.ListOption{
+		Fields: []string{"id"},
+		Filter: req.Filter,
+		Page:   core.NewDefaultBasePage(),
+	}
+	for {
+		listResp, err := svc.dao.IacSpecNode().List(cts.Kit, listOpt)
+		if err != nil {
+			logs.Errorf("list iac spec node before delete failed, err: %v, rid: %s", err, cts.Kit.Rid)
+			return nil, errf.NewFromErr(errf.Aborted, err)
+		}
+		for i := range listResp.Details {
+			delIDs = append(delIDs, listResp.Details[i].ID)
+		}
+		if uint(len(listResp.Details)) < core.DefaultMaxPageLimit {
+			break
+		}
+		listOpt.Page.Start += uint32(core.DefaultMaxPageLimit)
+	}
+	if len(delIDs) == 0 {
+		return nil, nil
+	}
+
 	_, err := svc.dao.Txn().AutoTxn(cts.Kit, func(txn *sqlx.Tx, opt *orm.TxnOption) (any, error) {
-		if err := svc.dao.IacSpecNode().DeleteWithTx(cts.Kit, txn, req.Filter); err != nil {
-			logs.Errorf("delete iac spec node in db failed, err: %v, rid: %s", err, cts.Kit.Rid)
-			return nil, err
+		for _, batchIDs := range slice.Split(delIDs, constant.BatchOperationMaxLimit) {
+			delFilter := tools.ContainersExpression("id", batchIDs)
+			if err := svc.dao.IacSpecNode().DeleteWithTx(cts.Kit, txn, delFilter); err != nil {
+				logs.Errorf("delete iac spec node in db failed, err: %v, delIDs: %v, rid: %s",
+					err, batchIDs, cts.Kit.Rid)
+				return nil, err
+			}
 		}
 		return nil, nil
 	})
 	if err != nil {
-		logs.Errorf("batch delete iac spec node transaction failed, err: %v, rid: %s", err, cts.Kit.Rid)
+		logs.Errorf("batch delete iac spec node transaction failed, err: %v, delIDs: %v, rid: %s",
+			err, delIDs, cts.Kit.Rid)
 		return nil, errf.NewFromErr(errf.Aborted, err)
 	}
 

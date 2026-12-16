@@ -94,15 +94,14 @@ func (d *IacStateDao) BatchCreateWithTx(kt *kit.Kit, tx *sqlx.Tx, models []table
 func buildIacStateUpdateSQL(model *tableiac.IacStateTable) (string, map[string]interface{}, error) {
 	opts := utils.NewFieldOptions().
 		AddIgnoredFields(types.DefaultIgnoredFields...).
-		AddIgnoredFields("repository_id", "tenant_id").
-		AddBlankedFields("import_from_spec_id")
+		AddIgnoredFields("repository_id")
 
 	setExpr, toUpdate, err := utils.RearrangeSQLDataWithOption(model, opts)
 	if err != nil {
 		return "", nil, err
 	}
 
-	if model.Current.IsNull() {
+	if model.Current != nil && model.Current.IsNull() {
 		toUpdate["current"] = nil
 	}
 
@@ -113,8 +112,8 @@ func buildIacStateUpdateSQL(model *tableiac.IacStateTable) (string, map[string]i
 func (d *IacStateDao) UpdateWithTx(kt *kit.Kit, tx *sqlx.Tx, filterExpr *filter.Expression,
 	model *tableiac.IacStateTable) error {
 
-	if filterExpr == nil {
-		return errf.New(errf.InvalidParameter, "filter expr is nil")
+	if filterExpr.IsEmpty() {
+		return errf.New(errf.InvalidParameter, "filter expr is required and cannot be empty")
 	}
 	if model == nil {
 		return errf.New(errf.InvalidParameter, "iac state update model is nil")
@@ -138,11 +137,15 @@ func (d *IacStateDao) UpdateWithTx(kt *kit.Kit, tx *sqlx.Tx, filterExpr *filter.
 	}
 
 	sql := fmt.Sprintf(`UPDATE %s %s %s`, model.TableName(), setExpr, whereExpr)
-	_, err = d.Orm.ModifySQLOpts(orm.NewInjectTenantIDOpt(kt.TenantID)).Txn(tx).Update(
+	effected, err := d.Orm.ModifySQLOpts(orm.NewInjectTenantIDOpt(kt.TenantID)).Txn(tx).Update(
 		kt.Ctx, sql, tools.MapMerge(toUpdate, whereValue))
 	if err != nil {
 		logs.ErrorJson("update iac_state failed, filter: %v, err: %v, rid: %s", filterExpr, err, kt.Rid)
 		return err
+	}
+	if effected == 0 {
+		logs.ErrorJson("update iac_state, but record not found, filter: %v, rid: %s", filterExpr, kt.Rid)
+		return errf.New(errf.RecordNotFound, orm.ErrRecordNotFound.Error())
 	}
 
 	return nil
@@ -150,8 +153,8 @@ func (d *IacStateDao) UpdateWithTx(kt *kit.Kit, tx *sqlx.Tx, filterExpr *filter.
 
 // DeleteWithTx 在事务中按过滤条件删除 iac_state 记录。
 func (d *IacStateDao) DeleteWithTx(kt *kit.Kit, tx *sqlx.Tx, expr *filter.Expression) error {
-	if expr == nil {
-		return errf.New(errf.InvalidParameter, "filter expr is required")
+	if expr.IsEmpty() {
+		return errf.New(errf.InvalidParameter, "filter expr is required and cannot be empty")
 	}
 
 	whereExpr, whereValue, err := expr.SQLWhereExpr(tools.DefaultSqlWhereOption)
