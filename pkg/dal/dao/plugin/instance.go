@@ -118,8 +118,7 @@ func (d *IacPluginInstanceDao) UpdateWithTx(kt *kit.Kit, tx *sqlx.Tx, filterExpr
 
 	opts := utils.NewFieldOptions().
 		AddIgnoredFields(types.DefaultIgnoredFields...).
-		AddIgnoredFields("plugin_name", "tenant_id").
-		AddBlankedFields("memo")
+		AddIgnoredFields("plugin_name", "tenant_id")
 
 	setExpr, toUpdate, err := utils.RearrangeSQLDataWithOption(model, opts)
 	if err != nil {
@@ -128,11 +127,15 @@ func (d *IacPluginInstanceDao) UpdateWithTx(kt *kit.Kit, tx *sqlx.Tx, filterExpr
 	}
 
 	sql := fmt.Sprintf(`UPDATE %s %s %s`, model.TableName(), setExpr, whereExpr)
-	_, err = d.Orm.ModifySQLOpts(orm.NewInjectTenantIDOpt(kt.TenantID)).Txn(tx).Update(
+	effected, err := d.Orm.ModifySQLOpts(orm.NewInjectTenantIDOpt(kt.TenantID)).Txn(tx).Update(
 		kt.Ctx, sql, tools.MapMerge(toUpdate, whereValue))
 	if err != nil {
 		logs.ErrorJson("update iac_plugin_instance failed, filter: %v, err: %v, rid: %s", filterExpr, err, kt.Rid)
 		return err
+	}
+	if effected == 0 {
+		logs.ErrorJson("update iac_plugin_instance, but record not found, filter: %v, rid: %s", filterExpr, kt.Rid)
+		return errf.New(errf.RecordNotFound, orm.ErrRecordNotFound.Error())
 	}
 
 	return nil

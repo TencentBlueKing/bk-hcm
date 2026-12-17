@@ -59,13 +59,15 @@ func TestPluginInstanceReqValidate(t *testing.T) {
 func TestPluginInstanceListReqRejectsDeniedFilterFields(t *testing.T) {
 	page := &core.BasePage{Limit: 10}
 	allowed := &PluginInstanceListReq{
-		Filter: &filter.Expression{
-			Op: filter.And,
-			Rules: []filter.RuleFactory{
-				filter.AtomRule{Field: "plugin_name", Op: filter.Equal.Factory(), Value: "tencentcloud"},
+		ListReq: core.ListReq{
+			Filter: &filter.Expression{
+				Op: filter.And,
+				Rules: []filter.RuleFactory{
+					filter.AtomRule{Field: "plugin_name", Op: filter.Equal.Factory(), Value: "tencentcloud"},
+				},
 			},
+			Page: page,
 		},
-		Page: page,
 	}
 	if err := allowed.Validate(); err != nil {
 		t.Fatalf("expected plugin_name filter to pass, got: %v", err)
@@ -73,13 +75,15 @@ func TestPluginInstanceListReqRejectsDeniedFilterFields(t *testing.T) {
 
 	for _, field := range []string{"attrs", "attrs.region"} {
 		req := &PluginInstanceListReq{
-			Filter: &filter.Expression{
-				Op: filter.And,
-				Rules: []filter.RuleFactory{
-					filter.AtomRule{Field: field, Op: filter.Equal.Factory(), Value: "ap-guangzhou"},
+			ListReq: core.ListReq{
+				Filter: &filter.Expression{
+					Op: filter.And,
+					Rules: []filter.RuleFactory{
+						filter.AtomRule{Field: field, Op: filter.Equal.Factory(), Value: "ap-guangzhou"},
+					},
 				},
+				Page: page,
 			},
-			Page: page,
 		}
 		if err := req.Validate(); err != nil {
 			t.Fatalf("expected filter field %s to pass, got: %v", field, err)
@@ -89,18 +93,20 @@ func TestPluginInstanceListReqRejectsDeniedFilterFields(t *testing.T) {
 	deniedFields := []string{"properties", "properties.region", "secret_attrs", "secret_attrs.secret_key"}
 	for _, field := range deniedFields {
 		req := &PluginInstanceListReq{
-			Filter: &filter.Expression{
-				Op: filter.Or,
-				Rules: []filter.RuleFactory{
-					&filter.Expression{
-						Op: filter.And,
-						Rules: []filter.RuleFactory{
-							filter.AtomRule{Field: field, Op: filter.Equal.Factory(), Value: "x"},
+			ListReq: core.ListReq{
+				Filter: &filter.Expression{
+					Op: filter.Or,
+					Rules: []filter.RuleFactory{
+						&filter.Expression{
+							Op: filter.And,
+							Rules: []filter.RuleFactory{
+								filter.AtomRule{Field: field, Op: filter.Equal.Factory(), Value: "x"},
+							},
 						},
 					},
 				},
+				Page: page,
 			},
-			Page: page,
 		}
 		err := req.Validate()
 		if err == nil || !strings.Contains(err.Error(), "not allowed") {
