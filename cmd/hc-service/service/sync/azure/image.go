@@ -52,6 +52,7 @@ func (svc *service) SyncImage(cts *rest.Contexts) (interface{}, error) {
 	filters := make([]AzurePublisherAndOffer, 0)
 	filters = append(filters, AzurePublisherAndOffer{Publisher: "openlogic", Offer: "CentOS"})
 	filters = append(filters, AzurePublisherAndOffer{Publisher: "microsoftwindowsserver", Offer: "WindowsServer"})
+	filters = append(filters, AzurePublisherAndOffer{Publisher: "almalinux", Offer: "almalinux-x86_64"})
 
 	for _, one := range filters {
 		if _, err := syncCli.Image(cts.Kit, &azure.SyncImageOption{AccountID: req.AccountID,
