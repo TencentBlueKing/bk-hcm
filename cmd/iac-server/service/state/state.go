@@ -142,67 +142,96 @@ func (svc *service) GetState(cts *rest.Contexts) (any, error) {
 		return nil, err
 	}
 
+	row, err := svc.loadEffectiveState(cts.Kit, repositoryID, stateID)
+	if err != nil {
+		return nil, err
+	}
+
+	currentObj, deposedMap, err := decodeStateRowObjects(row)
+	if err != nil {
+		logs.Errorf("decode iac state objects failed, state_id: %s, err: %v, rid: %s",
+			stateID, err, cts.Kit.Rid)
+		return nil, errf.NewFromErr(errf.Aborted, err)
+	}
+
+	maskedCurrent, maskedDeposed, err := svc.maskStateObjects(cts.Kit, row.Kind, stateID, currentObj, deposedMap)
+	if err != nil {
+		return nil, err
+	}
+
+	return buildGetStateResp(row, maskedCurrent, maskedDeposed), nil
+}
+
+// loadEffectiveState 查询指定仓库下已生效的单条状态，导入暂存态不在查询范围内。
+func (svc *service) loadEffectiveState(kt *kit.Kit, repositoryID, stateID string) (*coreiac.IacState, error) {
 	expr := tools.ExpressionAnd(tools.RuleEqual("id", stateID), tools.RuleEqual("repository_id", repositoryID),
 		tools.RuleEqual("import_from_spec_id", ""))
-	res, err := svc.client.DataService().Global.IacState.List(cts.Kit, &dataiac.IacStateListReq{
+	res, err := svc.client.DataService().Global.IacState.List(kt, &dataiac.IacStateListReq{
 		Filter: expr,
 		Page:   &core.BasePage{Start: 0, Limit: 1},
 	})
 	if err != nil {
 		logs.Errorf("get iac state from data-service failed, repository_id: %s, state_id: %s, err: %v, rid: %s",
-			repositoryID, stateID, err, cts.Kit.Rid)
+			repositoryID, stateID, err, kt.Rid)
 		return nil, errf.NewFromErr(errf.Aborted, err)
 	}
 	if res == nil || len(res.Details) == 0 {
 		return nil, errf.Newf(errf.RecordNotFound, "iac state %s not found", stateID)
 	}
+	return &res.Details[0], nil
+}
 
-	row := &res.Details[0]
-	currentObj, deposedMap, err := decodeStateRowObjects(row)
+// maskStateObjects 按 SchemaBlock 脱敏 current 与 deposed。
+// 同一次调用内复用相同 (kind, plugin, type) 的 SchemaBlock，避免重复跨服务查询，不做跨请求缓存。
+func (svc *service) maskStateObjects(kt *kit.Kit, kind enumor.IacStateKind, stateID string,
+	currentObj *iacstate.StateObject, deposedMap map[string]*iacstate.StateObject) (
+	*iacproto.MaskedStateObject, map[string]*iacproto.MaskedStateObject, error) {
+
+	blocks := make(map[string]*tfjson.SchemaBlock)
+	maskedCurrent, err := svc.maskCurrentState(kt, kind, stateID, currentObj, blocks)
 	if err != nil {
-		logs.Errorf("decode iac state objects failed, state_id: %s, err: %v, rid: %s", stateID, err, cts.Kit.Rid)
-		return nil, errf.NewFromErr(errf.Aborted, err)
+		return nil, nil, err
+	}
+	maskedDeposed, err := svc.maskDeposedStates(kt, kind, stateID, deposedMap, blocks)
+	if err != nil {
+		return nil, nil, err
+	}
+	return maskedCurrent, maskedDeposed, nil
+}
+
+// maskCurrentState 脱敏当前生效状态。current 为空时返回 nil。
+func (svc *service) maskCurrentState(kt *kit.Kit, kind enumor.IacStateKind, stateID string,
+	currentObj *iacstate.StateObject, blocks map[string]*tfjson.SchemaBlock) (
+	*iacproto.MaskedStateObject, error) {
+
+	if currentObj == nil {
+		return nil, nil
 	}
 
-	// 单次请求内复用同 (kind, plugin, type) 的 SchemaBlock，避免重复跨服务查询，不做跨请求缓存。
-	reqBlocks := make(map[string]*tfjson.SchemaBlock)
-	resolveOnce := func(obj *iacstate.StateObject) (*tfjson.SchemaBlock, error) {
-		key := fmt.Sprintf("%s|%s|%s", row.Kind, obj.Plugin, obj.Type)
-		if b, ok := reqBlocks[key]; ok {
-			return b, nil
-		}
-		b, resolveErr := svc.getSchemaBlock(cts.Kit, row.Kind, obj.Plugin, obj.Type)
-		if resolveErr != nil {
-			return nil, resolveErr
-		}
-		reqBlocks[key] = b
-		return b, nil
+	block, err := svc.resolveSchemaBlock(kt, kind, currentObj, blocks)
+	if err != nil {
+		logs.Errorf("resolve schema block for current state failed, state_id: %s, err: %v, rid: %s",
+			stateID, err, kt.Rid)
+		return nil, err
 	}
+	return logicstate.MaskStateObject(currentObj, block)
+}
 
-	var maskedCurrent *iacproto.MaskedStateObject
-	if currentObj != nil {
-		block, resolveErr := resolveOnce(currentObj)
-		if resolveErr != nil {
-			logs.Errorf("resolve schema block for current state failed, state_id: %s, err: %v, rid: %s",
-				stateID, resolveErr, cts.Kit.Rid)
-			return nil, resolveErr
-		}
-		maskedCurrent, err = logicstate.MaskStateObject(currentObj, block)
-		if err != nil {
-			return nil, err
-		}
-	}
+// maskDeposedStates 脱敏已废弃状态。跳过空对象。
+func (svc *service) maskDeposedStates(kt *kit.Kit, kind enumor.IacStateKind, stateID string,
+	deposedMap map[string]*iacstate.StateObject, blocks map[string]*tfjson.SchemaBlock) (
+	map[string]*iacproto.MaskedStateObject, error) {
 
 	maskedDeposed := make(map[string]*iacproto.MaskedStateObject, len(deposedMap))
 	for depKey, depObj := range deposedMap {
 		if depObj == nil {
 			continue
 		}
-		block, resolveErr := resolveOnce(depObj)
-		if resolveErr != nil {
+		block, err := svc.resolveSchemaBlock(kt, kind, depObj, blocks)
+		if err != nil {
 			logs.Errorf("resolve schema block for deposed state failed, state_id: %s, "+
-				"deposed_key: %s, err: %v, rid: %s", stateID, depKey, resolveErr, cts.Kit.Rid)
-			return nil, resolveErr
+				"deposed_key: %s, err: %v, rid: %s", stateID, depKey, err, kt.Rid)
+			return nil, err
 		}
 		masked, maskErr := logicstate.MaskStateObject(depObj, block)
 		if maskErr != nil {
@@ -210,6 +239,28 @@ func (svc *service) GetState(cts *rest.Contexts) (any, error) {
 		}
 		maskedDeposed[depKey] = masked
 	}
+	return maskedDeposed, nil
+}
+
+// resolveSchemaBlock 获取状态对象对应的 SchemaBlock，命中 blocks 时直接返回已解析结果。
+func (svc *service) resolveSchemaBlock(kt *kit.Kit, kind enumor.IacStateKind, obj *iacstate.StateObject,
+	blocks map[string]*tfjson.SchemaBlock) (
+	*tfjson.SchemaBlock, error) {
+
+	key := fmt.Sprintf("%s|%s|%s", kind, obj.Plugin, obj.Type)
+	if block, ok := blocks[key]; ok {
+		return block, nil
+	}
+	block, err := svc.getSchemaBlock(kt, kind, obj.Plugin, obj.Type)
+	if err != nil {
+		return nil, err
+	}
+	blocks[key] = block
+	return block, nil
+}
+
+func buildGetStateResp(row *coreiac.IacState, current *iacproto.MaskedStateObject,
+	deposed map[string]*iacproto.MaskedStateObject) *iacproto.GetStateResp {
 
 	var createdAt, updatedAt string
 	if row.Revision != nil {
@@ -222,12 +273,12 @@ func (svc *service) GetState(cts *rest.Contexts) (any, error) {
 		RepositoryID: row.RepositoryID,
 		BlockID:      row.BlockID,
 		Kind:         row.Kind,
-		Current:      maskedCurrent,
-		Deposed:      maskedDeposed,
+		Current:      current,
+		Deposed:      deposed,
 		LastFlowID:   row.LastFlowID,
 		CreatedAt:    createdAt,
 		UpdatedAt:    updatedAt,
-	}, nil
+	}
 }
 
 // DeleteState 删除指定仓库下的全部受管资源状态，包括导入暂存态。

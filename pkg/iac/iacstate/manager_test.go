@@ -285,51 +285,55 @@ func matchExpr(expr *filter.Expression, row coreiac.IacState) bool {
 	return true
 }
 
-func TestStateManager_GetRepositoryAndDependencyStates(t *testing.T) {
-	if _, err := NewStateManager(nil); err == nil {
-		t.Fatal("expected error when dataCli is nil")
-	}
-
+func newStateManagerForTest(t *testing.T) (*kit.Kit, *fakeStateDataClient, *StateManager) {
+	t.Helper()
 	kt := kit.New()
 	fake := newFakeStateDataClient()
 	mgr, err := NewStateManager(newMockDataServiceClient(fake))
 	if err != nil {
 		t.Fatalf("NewStateManager failed: %v", err)
 	}
+	return kt, fake, mgr
+}
 
-	// 空仓库返回 nil
-	empty, err := mgr.GetRepositoryStates(kt, "repo-1", nil)
+func mustUpsertApplied(t *testing.T, mgr *StateManager, kt *kit.Kit, req *UpsertAppliedReq) {
+	t.Helper()
+	if err := mgr.UpsertAppliedState(kt, req); err != nil {
+		t.Fatalf("upsert applied state failed, block_id: %s, err: %v", req.BlockID, err)
+	}
+}
+
+func mustRepositoryStates(t *testing.T, mgr *StateManager, kt *kit.Kit, repositoryID string,
+	blockIDs []string) []*StateRecord {
+
+	t.Helper()
+	states, err := mgr.GetRepositoryStates(kt, repositoryID, blockIDs)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("get repository states failed, repository_id: %s, err: %v", repositoryID, err)
 	}
-	if empty != nil {
-		t.Fatalf("expected nil for empty repository, got %v", empty)
-	}
+	return states
+}
 
-	// 写入两条正常态记录与一条暂存态记录
-	if err := mgr.UpsertAppliedState(kt, &UpsertAppliedReq{
+// seedActiveAndStagingStates 写入两条已生效记录和一条导入暂存记录。
+func seedActiveAndStagingStates(t *testing.T, kt *kit.Kit, fake *fakeStateDataClient, mgr *StateManager) {
+	t.Helper()
+	mustUpsertApplied(t, mgr, kt, &UpsertAppliedReq{
 		RepositoryID: "repo-1",
 		BlockID:      "tencentcloud_vpc.main",
 		Kind:         enumor.IacStateKindResource,
 		Object: &StateObject{Plugin: "tcloud", PluginInstanceID: "inst-1", Type: "tencentcloud_vpc",
 			State: map[string]any{"id": "vpc-1"}},
 		FlowID: "flow-1",
-	}); err != nil {
-		t.Fatalf("upsert failed: %v", err)
-	}
-	if err := mgr.UpsertAppliedState(kt, &UpsertAppliedReq{
+	})
+	mustUpsertApplied(t, mgr, kt, &UpsertAppliedReq{
 		RepositoryID: "repo-1",
 		BlockID:      "tencentcloud_subnet.app",
 		Kind:         enumor.IacStateKindResource,
 		Object: &StateObject{Plugin: "tcloud", PluginInstanceID: "inst-1", Type: "tencentcloud_subnet",
 			State: map[string]any{"id": "sub-app"}},
 		FlowID: "flow-1",
-	}); err != nil {
-		t.Fatalf("upsert subnet failed: %v", err)
-	}
-
-	// 插入一条 import 暂存记录，应被默认过滤
-	_, _ = fake.BatchCreate(kt, &dataiac.IacStateBatchCreateReq{
+	})
+	if _, err := fake.BatchCreate(kt, &dataiac.IacStateBatchCreateReq{
 		Items: []dataiac.IacStateCreateField{
 			{
 				RepositoryID: "repo-1",
@@ -341,70 +345,14 @@ func TestStateManager_GetRepositoryAndDependencyStates(t *testing.T) {
 				ImportFromSpecID: "spec-9",
 			},
 		},
-	})
-
-	// blockIDs 为空时返回全部已生效记录
-	states, err := mgr.GetRepositoryStates(kt, "repo-1", nil)
-	if err != nil {
-		t.Fatalf("GetRepositoryStates failed: %v", err)
-	}
-	if len(states) != 2 || states[0].BlockID != "tencentcloud_vpc.main" {
-		t.Fatalf("expected 2 active states, got %+v", states)
-	}
-	if states[0].CurrentOrNil() == nil || states[0].CurrentOrNil().State["id"] != "vpc-1" {
-		t.Fatalf("unexpected current state: %+v", states[0].CurrentOrNil())
-	}
-
-	// blockIDs 非空时仅返回指定 block_id 的已生效记录，且排除暂存记录
-	filtered, err := mgr.GetRepositoryStates(kt, "repo-1",
-		[]string{"tencentcloud_vpc.main", "tencentcloud_subnet.staging", "missing.block"})
-	if err != nil {
-		t.Fatalf("GetRepositoryStates with blockIDs failed: %v", err)
-	}
-	if len(filtered) != 1 || filtered[0].BlockID != "tencentcloud_vpc.main" {
-		t.Fatalf("expected only tencentcloud_vpc.main, got %+v", filtered)
-	}
-
-	// blockIDs 均未命中时返回 nil
-	noMatch, err := mgr.GetRepositoryStates(kt, "repo-1", []string{"missing.block"})
-	if err != nil {
-		t.Fatalf("GetRepositoryStates with missing blockIDs failed: %v", err)
-	}
-	if noMatch != nil {
-		t.Fatalf("expected nil when no blockIDs matched, got %+v", noMatch)
-	}
-
-	// 定向依赖查询成功，直接返回 Current.State 字典
-	deps, err := mgr.GetDependencyStates(kt, "repo-1", []string{"tencentcloud_vpc.main"})
-	if err != nil {
-		t.Fatalf("GetDependencyStates failed: %v", err)
-	}
-	if len(deps) != 1 || deps["tencentcloud_vpc.main"]["id"] != "vpc-1" {
-		t.Fatalf("expected dependency state vpc-1, got %+v", deps)
-	}
-
-	// 缺失依赖或暂存态依赖应报错并包含缺失 block_id
-	_, err = mgr.GetDependencyStates(kt, "repo-1", []string{"tencentcloud_vpc.main", "tencentcloud_subnet.staging",
-		"missing.block"})
-	if err == nil {
-		t.Fatal("expected error for missing dependencies")
-	}
-	if !strings.Contains(err.Error(), "tencentcloud_subnet.staging") ||
-		!strings.Contains(err.Error(), "missing.block") {
-		t.Fatalf("expected error to list missing block_ids, got: %v", err)
+	}); err != nil {
+		t.Fatalf("create staging state failed: %v", err)
 	}
 }
 
-func TestStateManager_UpsertImportAndCreateBeforeDestroyLifecycle(t *testing.T) {
-	kt := kit.New()
-	fake := newFakeStateDataClient()
-	mgr, err := NewStateManager(newMockDataServiceClient(fake))
-	if err != nil {
-		t.Fatalf("NewStateManager failed: %v", err)
-	}
-
-	// 1. import. 前缀剥离并强制 kind=resource，同时验证 plugin_instance_id、depends_on 与 identity 落库还原
-	if err := mgr.UpsertAppliedState(kt, &UpsertAppliedReq{
+func upsertImportedWebInstance(t *testing.T, mgr *StateManager, kt *kit.Kit) {
+	t.Helper()
+	mustUpsertApplied(t, mgr, kt, &UpsertAppliedReq{
 		RepositoryID: "repo-1",
 		BlockID:      "import.tencentcloud_instance.web",
 		Kind:         enumor.IacStateKindData,
@@ -417,25 +365,12 @@ func TestStateManager_UpsertImportAndCreateBeforeDestroyLifecycle(t *testing.T) 
 			Identity:         map[string]any{"instance_id": "ins-v1"},
 		},
 		FlowID: "flow-import",
-	}); err != nil {
-		t.Fatalf("import upsert failed: %v", err)
-	}
+	})
+}
 
-	states, err := mgr.GetRepositoryStates(kt, "repo-1", nil)
-	if err != nil || len(states) != 1 {
-		t.Fatalf("expected 1 state after import, got %v, err=%v", states, err)
-	}
-	if states[0].BlockID != "tencentcloud_instance.web" || states[0].Kind != enumor.IacStateKindResource {
-		t.Fatalf("expected stripped block_id and resource kind, got %+v", states[0])
-	}
-	if states[0].Current.PluginInstanceID != "inst-1" ||
-		len(states[0].Current.DependsOn) != 1 || states[0].Current.DependsOn[0] != "tencentcloud_vpc.main" ||
-		states[0].Current.Identity["instance_id"] != "ins-v1" {
-		t.Fatalf("expected plugin_instance_id, depends_on and identity preserved, got %+v", states[0].Current)
-	}
-
-	// 2. 先建后删轮转：旧 current(inst-1) 转入 deposed["a1b2c3d4"]，新对象(inst-2) 写入 current
-	if err := mgr.UpsertAppliedState(kt, &UpsertAppliedReq{
+func upsertCreateBeforeDestroy(t *testing.T, mgr *StateManager, kt *kit.Kit) {
+	t.Helper()
+	mustUpsertApplied(t, mgr, kt, &UpsertAppliedReq{
 		RepositoryID: "repo-1",
 		BlockID:      "tencentcloud_instance.web",
 		Kind:         enumor.IacStateKindResource,
@@ -447,11 +382,136 @@ func TestStateManager_UpsertImportAndCreateBeforeDestroyLifecycle(t *testing.T) 
 			State:            map[string]any{"id": "ins-v2"},
 		},
 		FlowID: "flow-cbd",
+	})
+}
+
+// prepareWebWithNilCurrent 导入并完成先建后删后清掉 current，只保留 deposed。
+func prepareWebWithNilCurrent(t *testing.T, mgr *StateManager, kt *kit.Kit) {
+	t.Helper()
+	upsertImportedWebInstance(t, mgr, kt)
+	upsertCreateBeforeDestroy(t, mgr, kt)
+	if err := mgr.RemoveDestroyedState(kt, &RemoveDestroyedReq{
+		RepositoryID: "repo-1",
+		BlockID:      "tencentcloud_instance.web",
+		FlowID:       "flow-destroy-cur",
 	}); err != nil {
-		t.Fatalf("cbd upsert failed: %v", err)
+		t.Fatalf("remove current failed: %v", err)
+	}
+}
+
+func assertImportedWebState(t *testing.T, state *StateRecord) {
+	t.Helper()
+	if state.BlockID != "tencentcloud_instance.web" || state.Kind != enumor.IacStateKindResource {
+		t.Fatalf("expected stripped block_id and resource kind, got %+v", state)
+	}
+	if state.Current == nil {
+		t.Fatal("expected current state after import")
+	}
+	if state.Current.PluginInstanceID != "inst-1" {
+		t.Fatalf("expected plugin_instance_id inst-1, got %+v", state.Current)
+	}
+	if len(state.Current.DependsOn) != 1 || state.Current.DependsOn[0] != "tencentcloud_vpc.main" {
+		t.Fatalf("expected depends_on preserved, got %+v", state.Current.DependsOn)
+	}
+	if state.Current.Identity["instance_id"] != "ins-v1" {
+		t.Fatalf("expected identity preserved, got %+v", state.Current.Identity)
+	}
+}
+
+func assertRotatedWebState(t *testing.T, state *StateRecord) {
+	t.Helper()
+	if state.Current == nil || state.Current.State["id"] != "ins-v2" || state.Current.PluginInstanceID != "inst-2" {
+		t.Fatalf("expected new current ins-v2 with inst-2, got %+v", state.Current)
+	}
+	deposed := state.Deposed["a1b2c3d4"]
+	if deposed == nil || deposed.State["id"] != "ins-v1" || deposed.PluginInstanceID != "inst-1" {
+		t.Fatalf("expected old instance ins-v1 with inst-1 in deposed, got %+v", state.Deposed)
+	}
+}
+
+func TestNewStateManager_NilClient(t *testing.T) {
+	if _, err := NewStateManager(nil); err == nil {
+		t.Fatal("expected error when dataCli is nil")
+	}
+}
+
+func TestStateManager_GetRepositoryStatesEmpty(t *testing.T) {
+	kt, _, mgr := newStateManagerForTest(t)
+
+	empty := mustRepositoryStates(t, mgr, kt, "repo-1", nil)
+	if empty != nil {
+		t.Fatalf("expected nil for empty repository, got %v", empty)
+	}
+}
+
+func TestStateManager_GetRepositoryStatesExcludesStaging(t *testing.T) {
+	kt, fake, mgr := newStateManagerForTest(t)
+	seedActiveAndStagingStates(t, kt, fake, mgr)
+
+	states := mustRepositoryStates(t, mgr, kt, "repo-1", nil)
+	if len(states) != 2 || states[0].BlockID != "tencentcloud_vpc.main" {
+		t.Fatalf("expected 2 active states, got %+v", states)
+	}
+	if states[0].CurrentOrNil() == nil || states[0].CurrentOrNil().State["id"] != "vpc-1" {
+		t.Fatalf("unexpected current state: %+v", states[0].CurrentOrNil())
+	}
+}
+
+func TestStateManager_GetRepositoryStatesFiltersBlockIDs(t *testing.T) {
+	kt, fake, mgr := newStateManagerForTest(t)
+	seedActiveAndStagingStates(t, kt, fake, mgr)
+
+	filtered := mustRepositoryStates(t, mgr, kt, "repo-1",
+		[]string{"tencentcloud_vpc.main", "tencentcloud_subnet.staging", "missing.block"})
+	if len(filtered) != 1 || filtered[0].BlockID != "tencentcloud_vpc.main" {
+		t.Fatalf("expected only tencentcloud_vpc.main, got %+v", filtered)
 	}
 
-	// 2.1 重复传入已存在的 deposed_key 必须报错拒绝覆盖
+	noMatch := mustRepositoryStates(t, mgr, kt, "repo-1", []string{"missing.block"})
+	if noMatch != nil {
+		t.Fatalf("expected nil when no blockIDs matched, got %+v", noMatch)
+	}
+}
+
+func TestStateManager_GetDependencyStates(t *testing.T) {
+	kt, fake, mgr := newStateManagerForTest(t)
+	seedActiveAndStagingStates(t, kt, fake, mgr)
+
+	deps, err := mgr.GetDependencyStates(kt, "repo-1", []string{"tencentcloud_vpc.main"})
+	if err != nil {
+		t.Fatalf("GetDependencyStates failed: %v", err)
+	}
+	if len(deps) != 1 || deps["tencentcloud_vpc.main"]["id"] != "vpc-1" {
+		t.Fatalf("expected dependency state vpc-1, got %+v", deps)
+	}
+
+	_, err = mgr.GetDependencyStates(kt, "repo-1", []string{"tencentcloud_vpc.main", "tencentcloud_subnet.staging",
+		"missing.block"})
+	if err == nil {
+		t.Fatal("expected error for missing dependencies")
+	}
+	if !strings.Contains(err.Error(), "tencentcloud_subnet.staging") ||
+		!strings.Contains(err.Error(), "missing.block") {
+		t.Fatalf("expected error to list missing block_ids, got: %v", err)
+	}
+}
+
+func TestStateManager_ImportUpsertStripsPrefix(t *testing.T) {
+	kt, _, mgr := newStateManagerForTest(t)
+	upsertImportedWebInstance(t, mgr, kt)
+
+	states := mustRepositoryStates(t, mgr, kt, "repo-1", nil)
+	if len(states) != 1 {
+		t.Fatalf("expected 1 state after import, got %+v", states)
+	}
+	assertImportedWebState(t, states[0])
+}
+
+func TestStateManager_CreateBeforeDestroyRejectsDuplicateKey(t *testing.T) {
+	kt, _, mgr := newStateManagerForTest(t)
+	upsertImportedWebInstance(t, mgr, kt)
+	upsertCreateBeforeDestroy(t, mgr, kt)
+
 	dupErr := mgr.UpsertAppliedState(kt, &UpsertAppliedReq{
 		RepositoryID: "repo-1",
 		BlockID:      "tencentcloud_instance.web",
@@ -469,16 +529,18 @@ func TestStateManager_UpsertImportAndCreateBeforeDestroyLifecycle(t *testing.T) 
 		t.Fatal("expected error when deposed_key already exists")
 	}
 
-	states, _ = mgr.GetRepositoryStates(kt, "repo-1", nil)
-	if states[0].Current.State["id"] != "ins-v2" || states[0].Current.PluginInstanceID != "inst-2" {
-		t.Fatalf("expected new current ins-v2 with inst-2, got %+v", states[0].Current)
+	states := mustRepositoryStates(t, mgr, kt, "repo-1", nil)
+	if len(states) != 1 {
+		t.Fatalf("expected 1 state after rejected duplicate deposed_key, got %+v", states)
 	}
-	if states[0].Deposed["a1b2c3d4"] == nil || states[0].Deposed["a1b2c3d4"].State["id"] != "ins-v1" ||
-		states[0].Deposed["a1b2c3d4"].PluginInstanceID != "inst-1" {
-		t.Fatalf("expected old instance ins-v1 with inst-1 in deposed, got %+v", states[0].Deposed)
-	}
+	assertRotatedWebState(t, states[0])
+}
 
-	// 3. 销毁 current 但 deposed 非空：只置 current = SQL NULL，保留整行
+func TestStateManager_DestroyCurrentKeepsDeposedRow(t *testing.T) {
+	kt, fake, mgr := newStateManagerForTest(t)
+	upsertImportedWebInstance(t, mgr, kt)
+	upsertCreateBeforeDestroy(t, mgr, kt)
+
 	if err := mgr.RemoveDestroyedState(kt, &RemoveDestroyedReq{
 		RepositoryID: "repo-1",
 		BlockID:      "tencentcloud_instance.web",
@@ -491,17 +553,19 @@ func TestStateManager_UpsertImportAndCreateBeforeDestroyLifecycle(t *testing.T) 
 	if !lastUpd.Current.IsNull() {
 		t.Fatalf("expected Current == \"null\" in BatchUpdate, got %q", lastUpd.Current)
 	}
-	states, _ = mgr.GetRepositoryStates(kt, "repo-1", nil)
+	states := mustRepositoryStates(t, mgr, kt, "repo-1", nil)
 	if len(states) != 1 || states[0].CurrentOrNil() != nil || len(states[0].Deposed) != 1 {
 		t.Fatalf("expected row preserved with nil current and 1 deposed, got %+v", states)
 	}
-
-	// current == nil 时作为依赖查询必须报错
 	if _, err := mgr.GetDependencyStates(kt, "repo-1", []string{"tencentcloud_instance.web"}); err == nil {
 		t.Fatal("expected dependency query to fail when current is nil")
 	}
+}
 
-	// 4. 清理最后一个 deposed 键后 current 与 deposed 均空，整行物理删除
+func TestStateManager_RemoveLastDeposedDeletesRow(t *testing.T) {
+	kt, _, mgr := newStateManagerForTest(t)
+	prepareWebWithNilCurrent(t, mgr, kt)
+
 	if err := mgr.RemoveDestroyedState(kt, &RemoveDestroyedReq{
 		RepositoryID: "repo-1",
 		BlockID:      "tencentcloud_instance.web",
@@ -511,12 +575,15 @@ func TestStateManager_UpsertImportAndCreateBeforeDestroyLifecycle(t *testing.T) 
 		t.Fatalf("remove deposed failed: %v", err)
 	}
 
-	states, _ = mgr.GetRepositoryStates(kt, "repo-1", nil)
+	states := mustRepositoryStates(t, mgr, kt, "repo-1", nil)
 	if states != nil {
 		t.Fatalf("expected row deleted after all instances destroyed, got %+v", states)
 	}
+}
 
-	// 5. 对不存在的记录执行 RemoveDestroyedState 幂等返回 nil
+func TestStateManager_RemoveDestroyedStateMissingRow(t *testing.T) {
+	kt, _, mgr := newStateManagerForTest(t)
+
 	if err := mgr.RemoveDestroyedState(kt, &RemoveDestroyedReq{
 		RepositoryID: "repo-1",
 		BlockID:      "tencentcloud_instance.web",
