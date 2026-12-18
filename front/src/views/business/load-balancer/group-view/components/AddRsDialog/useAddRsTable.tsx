@@ -10,7 +10,6 @@ import useFilterHost from '@/views/resource/resource-manage/hooks/use-filter-hos
 
 export default (
   rsSelections: Ref<any[]>,
-  getTableRsList: () => any[],
   callback: () => { vpc_ids: string[]; account_id: string; isCorsVersion2: boolean },
 ) => {
   // use stores
@@ -88,11 +87,7 @@ export default (
     }
   };
   const handleSelectAll = (selection: any) => {
-    handleSelectionChange(
-      selection,
-      (row) => !getTableRsList().some((rs) => rs.id === row.id || rs.inst_id === row.id),
-      true,
-    );
+    handleSelectionChange(selection, () => true, true);
     if (selection.checked) {
       selectedCount.value = selections.value.length;
     } else {

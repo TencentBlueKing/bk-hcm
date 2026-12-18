@@ -35,6 +35,10 @@ export default defineComponent({
     const { getRegionName } = useRegionsStore();
     const businessStore = useBusinessStore();
 
+    const [calcTop, isNoticeAlert] = useCalcTopWithNotice(192);
+    // 顶部导航/Tab(186) + 基本信息3行(186) + RS标题及搜索栏(78) + 底部留白(50) = 500px，全局通知栏开启时额外 +40px
+    const rsTableMaxHeight = computed(() => `calc(100vh - ${isNoticeAlert.value ? 540 : 500}px)`);
+
     const targetGroupDetail = computed(() => [
       {
         title: '基本信息',
@@ -90,6 +94,7 @@ export default defineComponent({
             rsList={props.detail.target_list}
             getTargetGroupDetail={props.getTargetGroupDetail}
             id={props.id}
+            maxHeight={rsTableMaxHeight.value}
           />
         ),
       },
@@ -111,8 +116,6 @@ export default defineComponent({
         lb_id: res.data.details[0].lb_id,
       });
     };
-
-    const [calcTop] = useCalcTopWithNotice(192);
 
     return () => (
       <div class='target-group-detail-page'>

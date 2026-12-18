@@ -15,6 +15,7 @@ import { TargetGroupOperationScene, TG_OPERATION_SCENE_MAP } from '@/constants';
 import { MENU_BUSINESS_TASK_MANAGEMENT_DETAILS } from '@/constants/menu-symbol';
 import { ResourceTypeEnum } from '@/common/constant';
 import routerAction from '@/router/utils/action';
+import { scrollToFirstFormError } from '../RsConfigTable/rs-utils';
 
 const { FormItem } = Form;
 
@@ -89,7 +90,7 @@ export default defineComponent({
       isShow.value = true;
       isEdit.value = false;
       nextTick(async () => {
-        formRef.value.clearValidate();
+        formRef.value?.clearValidate();
       });
     };
 
@@ -130,7 +131,7 @@ export default defineComponent({
       }
       nextTick(() => {
         // 侧边栏显示后, 刷新 vpc 列表, 支持编辑的时候默认选中 vpc
-        regionVpcSelectorRef.value.handleRefresh();
+        regionVpcSelectorRef.value?.handleRefresh();
       });
       // 请求关联的负载均衡detail, 获取跨域信息
       if (data.lb_id) {
@@ -240,7 +241,12 @@ export default defineComponent({
     };
 
     const handleAddOrUpdateTargetGroupSubmit = async () => {
-      await formRef.value.validate();
+      try {
+        await formRef.value.validate();
+      } catch {
+        nextTick(() => scrollToFirstFormError(formRef.value));
+        return;
+      }
 
       // submit - [新增/编辑目标组] 或 [批量添加rs] 或 [批量修改端口] 或 [批量修改权重]
       const operateMap: Record<
@@ -362,15 +368,7 @@ export default defineComponent({
 
     // 更新rsConfigTable中显示的rsList
     const handleUpdateSelectedRsList = (selectedRsList: any[]) => {
-      formData.rs_list = [
-        ...formData.rs_list,
-        ...selectedRsList.reduce((prev, curr) => {
-          if (!formData.rs_list.find((item) => item.inst_id === curr.id || item.id === curr.id)) {
-            prev.push(curr);
-          }
-          return prev;
-        }, []),
-      ];
+      formData.rs_list = [...formData.rs_list, ...selectedRsList];
     };
 
     const handleClose = () => {
@@ -403,6 +401,7 @@ export default defineComponent({
       <CommonSideslider
         title={isEdit.value ? '编辑目标组' : '新建目标组'}
         width={'60vw'}
+        renderType='if'
         v-model:isShow={isShow.value}
         isSubmitLoading={isSubmitLoading.value}
         isSubmitDisabled={isSubmitDisabled.value}
@@ -449,7 +448,7 @@ export default defineComponent({
             {/* 操作类型提示 */}
             {loadBalancerStore.updateCount === 2 && loadBalancerStore.currentScene && (
               <Alert theme='info' class='mb24'>
-                当前操作为；{TG_OPERATION_SCENE_MAP[loadBalancerStore.currentScene]}
+                当前操作为：{TG_OPERATION_SCENE_MAP[loadBalancerStore.currentScene]}
               </Alert>
             )}
             {formItemOptions.value.map((item) => (

@@ -5,13 +5,18 @@ export const TASK_CLB_TYPE_NAME = {
   [TaskClbType.CREATE_L7_LISTENER]: '创建监听器-HTTP/HTTPS',
   [TaskClbType.CREATE_L7_RULE]: '创建URL规则-HTTP/HTTPS',
   [TaskClbType.DELETE_LISTENER]: '删除监听器-TCP/UDP/HTTP/HTTPS',
+  [TaskClbType.DELETE_URL_RULE]: '删除URL规则',
   [TaskClbType.BINDING_L4_RS]: '绑定RS-TCP/UDP',
   [TaskClbType.BINDING_L7_RS]: '绑定RS-HTTP/HTTPS',
   [TaskClbType.UNBIND_LAYER4_RS]: '解绑RS-TCP/UDP',
+  [TaskClbType.UNBIND_LAYER7_RS]: '解绑RS-HTTP/HTTPS',
   [TaskClbType.MODIFY_LAYER4_RS_WEIGHT]: '权重调整-TCP/UDP',
   [TaskClbType.MODIFY_LAYER7_RS_WEIGHT]: '权重调整-HTTP/HTTPS',
   [TaskClbType.TARGET_GROUP_MODIFY_WEIGHT]: '权重调整',
   [TaskClbType.TARGET_GROUP_REMOVE_RS]: '解绑RS',
+  [TaskClbType.TARGET_GROUP_MODIFY_PORT]: '更新目标组-调整RS端口',
+  [TaskClbType.LISTENER_ADD_TARGET]: '创建监听器-关联目标组',
+  [TaskClbType.TARGET_GROUP_ADD_RS]: '更新目标组-绑定RS',
   [TaskClbType.SYNC_LOAD_BALANCER]: '同步',
 };
 
