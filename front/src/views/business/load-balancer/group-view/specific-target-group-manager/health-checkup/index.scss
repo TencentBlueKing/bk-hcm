@@ -9,6 +9,64 @@
 }
 
 .health-checkup-config-sideslider {
+  .health-checkup-sideslider-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding-right: 24px;
+  }
+
+  .config-doc-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    font-weight: 400;
+    color: #3a84ff;
+    text-decoration: none;
+
+    &:hover {
+      color: #699df4;
+    }
+  }
+
+  .config-doc-link-icon {
+    font-size: 12px;
+  }
+
+  .bk-form-label {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .bk-form-item.is-required .bk-form-label::after {
+    position: static;
+    order: 1;
+  }
+
+  .label-tip-trigger {
+    order: 2;
+    display: inline-flex;
+    align-items: center;
+    margin-left: 4px;
+    font-size: 14px;
+    color: #979ba5;
+    cursor: pointer;
+    transition: color 0.15s;
+
+    &:hover {
+      color: #3a84ff;
+    }
+  }
+
+  .form-item-hint {
+    margin-top: 4px;
+    font-size: 12px;
+    line-height: 18px;
+    color: #979ba5;
+  }
+
   .radio-groups {
     width: 100%;
     flex-wrap: wrap;

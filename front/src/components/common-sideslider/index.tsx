@@ -72,6 +72,7 @@ export default defineComponent({
         onClosed={handleClosed}
         onShown={handleShown}>
         {{
+          ...(ctx.slots.header ? { header: () => ctx.slots.header?.() } : {}),
           default: () => (
             <div class={[cssModule.content, props.renderType === 'if' ? cssModule.renderIfContent : undefined]}>
               {ctx.slots.default?.()}
