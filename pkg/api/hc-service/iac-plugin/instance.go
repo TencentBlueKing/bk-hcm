@@ -65,18 +65,13 @@ func (req *PluginInstanceUpdateReq) Validate() error {
 
 // PluginInstanceListReq hc-service 列表查询插件实例请求。
 type PluginInstanceListReq struct {
-	Filter *filter.Expression `json:"filter"`
-	Page   *core.BasePage     `json:"page"`
-	Fields []string           `json:"fields"`
+	core.ListReq `json:",inline"`
 }
 
 // Validate 校验列表请求。filter 不允许使用 properties、secret_attrs 及其子路径，attrs 明文可以查询。
 func (req *PluginInstanceListReq) Validate() error {
-	if req.Filter == nil {
-		return errf.New(errf.InvalidParameter, "filter is required")
-	}
-	if req.Page == nil {
-		return errf.New(errf.InvalidParameter, "page is required")
+	if err := req.ListReq.Validate(); err != nil {
+		return err
 	}
 	return validateInstanceListFilter(req.Filter)
 }

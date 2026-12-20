@@ -78,6 +78,7 @@ import (
 	"hcm/cmd/data-service/service/cloud/zone"
 	"hcm/cmd/data-service/service/cos"
 	globalconfig "hcm/cmd/data-service/service/global-config"
+	"hcm/cmd/data-service/service/iac"
 	"hcm/cmd/data-service/service/plugin"
 	recyclerecord "hcm/cmd/data-service/service/recycle-record"
 	"hcm/cmd/data-service/service/task"
@@ -213,7 +214,7 @@ func (s *Service) apiSet() *restful.Container {
 	ws.Path("/api/v1/data")
 	ws.Produces(restful.MIME_JSON)
 
-	capability := &capability.Capability{
+	cap := &capability.Capability{
 		WebService:  ws,
 		Dao:         s.dao,
 		Cipher:      s.cipher,
@@ -221,74 +222,110 @@ func (s *Service) apiSet() *restful.Container {
 		CmdbClient:  s.cmdbClient,
 	}
 
-	account.InitService(capability)
-	accountbizrel.InitService(capability)
-	securitygroup.InitSecurityGroupService(capability)
-	securitygroup.InitGcpFirewallRuleService(capability)
-	cloud.InitVpcService(capability)
-	cloud.InitSubnetService(capability)
-	cloud.InitCloudService(capability)
-	auth.InitAuthService(capability)
-	disk.InitService(capability)
-	region.InitRegionService(capability)
-	resourcegroup.InitAzureResourceGroupService(capability)
-	audit.InitAuditService(capability)
-	eip.InitEipService(capability)
-	zone.InitZoneService(capability)
-	image.InitService(capability)
-	cvm.InitService(capability)
-	accountsecret.InitService(capability)
-	subaccountsecret.InitService(capability)
-	sgcvmrel.InitService(capability)
-	routetable.InitRouteTableService(capability)
-	application.InitApplicationService(capability)
-	application.InitApprovalProcessService(capability)
-	diskcvmrel.InitService(capability)
-	eipcvmrel.InitService(capability)
-	networkinterface.InitNetInterfaceService(capability)
-	networkcvmrel.InitService(capability)
-	recyclerecord.InitRecycleRecordService(capability)
-	bill.InitBillConfigService(capability)
-	subaccount.InitService(capability)
-	sync.InitService(capability)
-	user.InitService(capability)
-	cloudselection.InitService(capability)
-	argstpl.InitService(capability)
-	cert.InitService(capability)
-	loadbalancer.InitService(capability)
-	loadbalancer.InitExclusiveClusterService(capability)
-	sgcomrel.InitService(capability)
-	mainaccount.InitService(capability)
-	rootaccount.InitService(capability)
+	initAccountService(cap)
+	initNetworkService(cap)
+	initComputeService(cap)
+	initCloudMetaService(cap)
+	initBillService(cap)
+	initPlatformService(cap)
+	initPermissionService(cap)
+	initIacService(cap)
 
-	billmonthtask.InitService(capability)
-	billsummarymain.InitService(capability)
-	billsummaryversion.InitService(capability)
-	billitem.InitService(capability)
-	billdailytask.InitService(capability)
-	billadjustmentitem.InitService(capability)
-	billsummaryroot.InitService(capability)
-	billsummarydaily.InitService(capability)
-	rootaccountbillconfig.InitService(capability)
-	if capability.ObjectStore != nil {
-		rawbill.InitService(capability)
-		cos.InitService(capability)
+	return restful.NewContainer().Add(cap.WebService)
+}
+
+// initAccountService 注册账号、账号密钥与主子账号接口。
+func initAccountService(cap *capability.Capability) {
+	account.InitService(cap)
+	accountbizrel.InitService(cap)
+	accountsecret.InitService(cap)
+	subaccountsecret.InitService(cap)
+	subaccount.InitService(cap)
+	mainaccount.InitService(cap)
+	rootaccount.InitService(cap)
+}
+
+// initNetworkService 注册网络、安全组及其关联资源接口。
+func initNetworkService(cap *capability.Capability) {
+	securitygroup.InitSecurityGroupService(cap)
+	securitygroup.InitGcpFirewallRuleService(cap)
+	cloud.InitVpcService(cap)
+	cloud.InitSubnetService(cap)
+	eip.InitEipService(cap)
+	sgcvmrel.InitService(cap)
+	routetable.InitRouteTableService(cap)
+	eipcvmrel.InitService(cap)
+	networkinterface.InitNetInterfaceService(cap)
+	networkcvmrel.InitService(cap)
+	argstpl.InitService(cap)
+	sgcomrel.InitService(cap)
+}
+
+// initComputeService 注册主机、磁盘、镜像、证书与负载均衡接口。
+func initComputeService(cap *capability.Capability) {
+	disk.InitService(cap)
+	image.InitService(cap)
+	cvm.InitService(cap)
+	diskcvmrel.InitService(cap)
+	cert.InitService(cap)
+	loadbalancer.InitService(cap)
+	loadbalancer.InitExclusiveClusterService(cap)
+}
+
+// initCloudMetaService 注册地域、资源归属、同步与云选型接口。
+func initCloudMetaService(cap *capability.Capability) {
+	cloud.InitCloudService(cap)
+	region.InitRegionService(cap)
+	resourcegroup.InitAzureResourceGroupService(cap)
+	zone.InitZoneService(cap)
+	sync.InitService(cap)
+	cloudselection.InitService(cap)
+	resusagebizrel.InitService(cap)
+}
+
+// initBillService 注册账单配置、汇总、明细与对象存储账单接口。
+func initBillService(cap *capability.Capability) {
+	bill.InitBillConfigService(cap)
+	billmonthtask.InitService(cap)
+	billsummarymain.InitService(cap)
+	billsummaryversion.InitService(cap)
+	billitem.InitService(cap)
+	billdailytask.InitService(cap)
+	billadjustmentitem.InitService(cap)
+	billsummaryroot.InitService(cap)
+	billsummarydaily.InitService(cap)
+	rootaccountbillconfig.InitService(cap)
+	if cap.ObjectStore != nil {
+		rawbill.InitService(cap)
+		cos.InitService(cap)
 	}
-	cert.InitService(capability)
-	loadbalancer.InitService(capability)
-	sgcomrel.InitService(capability)
+	billexchangerate.InitService(cap)
+	billsyncrecord.InitService(cap)
+}
 
-	billexchangerate.InitService(capability)
-	billsyncrecord.InitService(capability)
-	globalconfig.InitService(capability)
-	task.InitService(capability)
-	tenant.InitService(capability)
-	resusagebizrel.InitService(capability)
-	permissiontemplate.InitService(capability)
-	permpolicylib.InitService(capability)
-	plugin.InitService(capability)
+// initPlatformService 注册鉴权、审计、单据、用户与平台配置接口。
+func initPlatformService(cap *capability.Capability) {
+	auth.InitAuthService(cap)
+	audit.InitAuditService(cap)
+	application.InitApplicationService(cap)
+	application.InitApprovalProcessService(cap)
+	recyclerecord.InitRecycleRecordService(cap)
+	user.InitService(cap)
+	globalconfig.InitService(cap)
+	task.InitService(cap)
+	tenant.InitService(cap)
+}
 
-	return restful.NewContainer().Add(capability.WebService)
+// initPermissionService 注册权限模板与权限策略库接口。
+func initPermissionService(cap *capability.Capability) {
+	permissiontemplate.InitService(cap)
+	permpolicylib.InitService(cap)
+}
+
+// initIacService 注册插件与 IaC 接口。
+func initIacService(cap *capability.Capability) {
+	plugin.InitService(cap)
+	iac.InitService(cap)
 }
 
 // Healthz check whether the service is healthy.
