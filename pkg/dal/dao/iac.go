@@ -52,3 +52,11 @@ func (s *set) IacState() daoiac.IacState {
 		IDGen: s.idGen,
 	}
 }
+
+// IacRun 返回 IacRun DAO。
+func (s *set) IacRun() daoiac.IacRun {
+	return &daoiac.IacRunDao{
+		Orm:   s.orm,
+		IDGen: s.idGen,
+	}
+}

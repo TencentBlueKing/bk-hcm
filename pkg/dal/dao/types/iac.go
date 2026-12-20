@@ -32,3 +32,6 @@ type ListIacSpecNodeDetails = ListResult[tableiac.IacSpecNodeTable]
 
 // ListIacStateDetails iac_state 列表查询结果。
 type ListIacStateDetails = ListResult[tableiac.IacStateTable]
+
+// ListIacRunDetails iac_run 列表查询结果。
+type ListIacRunDetails = ListResult[tableiac.IacRunTable]
