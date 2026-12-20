@@ -492,14 +492,10 @@ func findRawNodeBlock(rawMod *rawModule, baseKey string) *hclsyntax.Block {
 
 // expandChildModules 遍历并展开当前模块下的所有子模块调用块（期间已被懒触发展开过的子模块直接命中缓存跳过）。
 func (e *expander) expandChildModules(ctx *moduleEvalCtx) ([]*Block, *moduleEvalCtx, error) {
-	seen := make(map[string]bool, len(ctx.rawMod.modules))
+	modNames := maps.Keys(ctx.rawMod.modules)
+	sort.Strings(modNames)
 	var allChildBlocks []*Block
-	for _, mc := range ctx.rawMod.modules {
-		modName := mc.Labels[0]
-		if seen[modName] {
-			continue
-		}
-		seen[modName] = true
+	for _, modName := range modNames {
 		if err := getOrExpandChildModule(modName, ctx); err != nil {
 			return nil, nil, err
 		}
@@ -517,7 +513,7 @@ func getOrExpandChildModule(modName string, ctx *moduleEvalCtx) error {
 	if _, done := ctx.childBlocks[modName]; done {
 		return nil
 	}
-	mc := findRawModuleCall(ctx.rawMod, modName)
+	mc := ctx.rawMod.modules[modName]
 	if mc == nil {
 		return nil
 	}
@@ -533,19 +529,6 @@ func getOrExpandChildModule(modName string, ctx *moduleEvalCtx) error {
 		return err
 	}
 	ctx.childBlocks[modName] = blocks
-	return nil
-}
-
-// findRawModuleCall 按子模块名在当前模块中查找对应的 module "<modName>" {} 语法块。
-func findRawModuleCall(rawMod *rawModule, modName string) *hclsyntax.Block {
-	if rawMod == nil {
-		return nil
-	}
-	for _, mc := range rawMod.modules {
-		if mc.Labels[0] == modName {
-			return mc
-		}
-	}
 	return nil
 }
 
