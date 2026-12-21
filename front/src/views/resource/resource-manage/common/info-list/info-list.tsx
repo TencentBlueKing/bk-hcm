@@ -1,4 +1,4 @@
-import { computed, defineComponent, PropType, ref } from 'vue';
+import { computed, defineComponent, isVNode, type VNode, PropType, ref } from 'vue';
 
 import { OverflowTitle } from 'bkui-vue';
 import { Share, Copy } from 'bkui-vue/lib/icon';
@@ -7,6 +7,12 @@ import CopyToClipboard from '@/components/copy-to-clipboard/index.vue';
 
 import './info-list.scss';
 import { Field, FieldList } from './types';
+
+const formatText = (value: unknown): string => {
+  if (Array.isArray(value)) return value.length ? `${value.join(',')};` : '--';
+  if (typeof value === 'boolean' || typeof value === 'number') return String(value);
+  return typeof value === 'string' && value ? value : '--';
+};
 
 export default defineComponent({
   components: {
@@ -48,19 +54,6 @@ export default defineComponent({
   },
 
   render() {
-    // 渲染纯文本
-    const renderTxt = (field: Field) => {
-      const { value } = field;
-      if (Array.isArray(value)) {
-        if (value.length === 0) return '--';
-        return value.join(',')?.concat(';');
-      }
-      if (typeof value === 'number') {
-        return value;
-      }
-      return value || '--';
-    };
-
     // 渲染可编辑文本
     const renderEditTxt = (field: Field) => (
       <RenderDetailEdit
@@ -93,9 +86,9 @@ export default defineComponent({
     };
 
     // 渲染方法
-    const renderField = (field: Field) => {
+    const renderField = (field: Field, display: string | VNode) => {
       if (field.render) {
-        return field.render(field.value);
+        return display;
       }
       if (field.link) {
         return renderLink(field);
@@ -106,7 +99,7 @@ export default defineComponent({
       if (field.txtBtn) {
         return renderTxtBtn(field);
       }
-      return renderTxt(field);
+      return display;
     };
 
     return (
@@ -117,18 +110,12 @@ export default defineComponent({
           // copy配置的优先级：局部 > 全局
           const resultCopyable = copy ?? this.globalCopyable;
 
-          // 处理copy内容，copy内容取值的优先级：field.copyContent > field.render > field.value > 默认值'--'
-          let resultCopyContent =
-            (typeof copyContent === 'function' ? copyContent(value) : copyContent) ?? (render ? render(value) : value);
-          if (Array.isArray(resultCopyContent)) {
-            resultCopyContent = resultCopyContent.join('\r');
-          } else if (typeof resultCopyContent === 'string') {
-            resultCopyContent = resultCopyContent || '--';
-          } else if (typeof resultCopyContent === 'number') {
-            resultCopyContent = resultCopyContent.toString();
-          } else {
-            resultCopyContent = '--';
-          }
+          const rendered = render ? render(value) : value;
+          const display = isVNode(rendered) ? rendered : formatText(rendered);
+          const content = renderField(field, display);
+          const explicitCopy = typeof copyContent === 'function' ? copyContent(value) : copyContent;
+          const copyValue = explicitCopy ?? rendered;
+          const resultCopyContent = Array.isArray(copyValue) ? copyValue.join('\r') || '--' : formatText(copyValue);
 
           let operationBtnWidth = 0;
           if (resultCopyable) operationBtnWidth += 24;
@@ -171,11 +158,11 @@ export default defineComponent({
                 class={['item-value', typeof cls === 'function' ? cls(value) : cls]}
                 style={{ [showOverflowTips ? 'maxWidth' : 'width']: valueMaxWidth }}>
                 {showOverflowTips ? (
-                  <OverflowTitle class='full-width' type='tips' content={renderField(field)}>
-                    {renderField(field)}
+                  <OverflowTitle class='full-width' type='tips' content={content}>
+                    {content}
                   </OverflowTitle>
                 ) : (
-                  <div class='full-width'>{renderField(field)}</div>
+                  <div class='full-width'>{content}</div>
                 )}
               </div>
               {editIconRender()}
