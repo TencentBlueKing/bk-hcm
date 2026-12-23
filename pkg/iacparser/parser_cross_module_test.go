@@ -463,6 +463,22 @@ func TestParser_Parse_CountAndProviderErrors(t *testing.T) {
 			}},
 			errContains: "tencentcloud.non_existent",
 		},
+		{
+			name: "provider plugin_instance_id referencing child module output rejected before providers resolved",
+			req: buildModReq(map[string]string{
+				".":     "provider \"tencentcloud\" { plugin_instance_id = \"tc-01\" }\nprovider \"kubernetes\" { plugin_instance_id = module.cfg.k8s_id }\nmodule \"cfg\" { source = \"./cfg\" }",
+				"./cfg": "output \"k8s_id\" { value = \"k8s-01\" }",
+			}),
+			errContains: "before module providers are resolved",
+		},
+		{
+			name: "provider alias referencing child module output via local rejected without missing provider error",
+			req: buildModReq(map[string]string{
+				".":     "locals { k8s_alias = module.cfg.alias }\nprovider \"tencentcloud\" { plugin_instance_id = \"tc-01\" }\nprovider \"kubernetes\" {\n  alias              = local.k8s_alias\n  plugin_instance_id = \"k8s-01\"\n}\nmodule \"cfg\" { source = \"./cfg\" }",
+				"./cfg": "resource \"tencentcloud_vpc\" \"v\" {}\noutput \"alias\" { value = \"prod\" }",
+			}),
+			errContains: "before module providers are resolved",
+		},
 	}
 
 	parser := NewParser()

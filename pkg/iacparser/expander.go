@@ -411,7 +411,10 @@ func resolveOwnProviders(ctx *moduleEvalCtx) error {
 func parseProviderMetaAttrs(p *hclsyntax.Block, ctx *moduleEvalCtx) (string, string, error) {
 	plugin := p.Labels[0]
 	instVal, err := evalExpr(p.Body.Attributes["plugin_instance_id"].Expr, ctx)
-	if err != nil || instVal.isPending || !isKnownNonNull(instVal.ctyVal) || instVal.ctyVal.Type() != cty.String {
+	if err != nil {
+		return "", "", fmt.Errorf("provider %q plugin_instance_id must be a static string: %w", plugin, err)
+	}
+	if instVal.isPending || !isKnownNonNull(instVal.ctyVal) || instVal.ctyVal.Type() != cty.String {
 		return "", "", fmt.Errorf("provider %q plugin_instance_id must be a static string", plugin)
 	}
 	instanceID := instVal.ctyVal.AsString()
@@ -421,7 +424,10 @@ func parseProviderMetaAttrs(p *hclsyntax.Block, ctx *moduleEvalCtx) (string, str
 	alias := ""
 	if aliasAttr, hasAlias := p.Body.Attributes["alias"]; hasAlias {
 		aliasVal, err := evalExpr(aliasAttr.Expr, ctx)
-		if err != nil || aliasVal.isPending || !isKnownNonNull(aliasVal.ctyVal) || aliasVal.ctyVal.Type() != cty.String {
+		if err != nil {
+			return "", "", fmt.Errorf("provider %q alias must be a static string: %w", plugin, err)
+		}
+		if aliasVal.isPending || !isKnownNonNull(aliasVal.ctyVal) || aliasVal.ctyVal.Type() != cty.String {
 			return "", "", fmt.Errorf("provider %q alias must be a static string", plugin)
 		}
 		alias = aliasVal.ctyVal.AsString()
@@ -516,6 +522,9 @@ func getOrExpandChildModule(modName string, ctx *moduleEvalCtx) error {
 	mc := ctx.rawMod.modules[modName]
 	if mc == nil {
 		return nil
+	}
+	if ctx.providers == nil {
+		return fmt.Errorf("cannot reference module %q output before module providers are resolved", modName)
 	}
 	if ctx.visitingModules[modName] {
 		return fmt.Errorf("cycle detected between module calls involving \"module.%s\"", modName)

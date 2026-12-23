@@ -1418,3 +1418,33 @@ func TestParser_Parse_ProviderErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestParser_Parse_ProviderPluginInstanceIDFromVar 验证 plugin_instance_id 支持引用阶段一静态 variable（默认值与外部传参覆盖）。
+func TestParser_Parse_ProviderPluginInstanceIDFromVar(t *testing.T) {
+	tf := `
+variable "plugin_instance_id" {
+  default = "00000001"
+}
+provider "aws" {
+  plugin_instance_id = var.plugin_instance_id
+}
+resource "aws_instance" "demo" {
+  ami = "ami-01"
+}
+`
+	parser := NewParser()
+	resDefault, err := parser.Parse(&ParseReq{
+		Modules: map[string]map[string][]byte{".": {"main.tf": []byte(tf)}},
+	})
+	require.NoError(t, err)
+	require.Len(t, resDefault.Blocks, 1)
+	assert.Equal(t, "00000001", resDefault.Blocks[0].PluginInstanceID)
+
+	resOverride, err := parser.Parse(&ParseReq{
+		Modules: map[string]map[string][]byte{".": {"main.tf": []byte(tf)}},
+		Vars:    map[string]any{"plugin_instance_id": "00000009"},
+	})
+	require.NoError(t, err)
+	require.Len(t, resOverride.Blocks, 1)
+	assert.Equal(t, "00000009", resOverride.Blocks[0].PluginInstanceID)
+}
