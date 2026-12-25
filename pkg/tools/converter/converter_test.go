@@ -51,6 +51,18 @@ func TestValToPtr(t *testing.T) {
 	}
 }
 
+func TestValToNilPtr(t *testing.T) {
+	if got := ValToNilPtr(""); got != nil {
+		t.Errorf("expected nil for empty string, got: %+v", got)
+	}
+	if got := ValToNilPtr(0); got != nil {
+		t.Errorf("expected nil for zero int, got: %+v", got)
+	}
+	if got := ValToNilPtr("abc"); got == nil || *got != "abc" {
+		t.Errorf("expected pointer to abc, got: %+v", got)
+	}
+}
+
 func TestPtrToVal(t *testing.T) {
 	strV := "test"
 	strVal := PtrToVal(&strV)

@@ -92,12 +92,14 @@ const (
 	TaskManagementResClb TaskManagementResource = "clb"
 	// TaskManagementResCVM is a resource indicating that cvm.
 	TaskManagementResCVM TaskManagementResource = "cvm"
+	// TaskManagementResIac is a resource indicating that iac orchestration.
+	TaskManagementResIac TaskManagementResource = "iac"
 )
 
 // Validate ...
 func (t TaskManagementResource) Validate() error {
 	switch t {
-	case TaskManagementResClb, TaskManagementResCVM:
+	case TaskManagementResClb, TaskManagementResCVM, TaskManagementResIac:
 		return nil
 	default:
 		return fmt.Errorf("invalid task management resource: %s", t)
@@ -167,4 +169,9 @@ const (
 
 	// TaskSyncLoadBalancer is a task indicating that sync load balancer.
 	TaskSyncLoadBalancer TaskOperation = "sync_load_balancer"
+
+	// TaskIacPlan is a task indicating that an IaC plan node is executed.
+	TaskIacPlan TaskOperation = "iac_plan"
+	// TaskIacApply is a task indicating that an IaC apply node is executed.
+	TaskIacApply TaskOperation = "iac_apply"
 )

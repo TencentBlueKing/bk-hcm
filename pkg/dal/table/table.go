@@ -236,6 +236,8 @@ const (
 	IacSpecNodeTable Name = "iac_spec_node"
 	// IacStateTable iac_state 表名。
 	IacStateTable Name = "iac_state"
+	// IacRunTable iac_run 表名。
+	IacRunTable Name = "iac_run"
 )
 
 // Validate whether the table name is valid or not.
@@ -365,6 +367,7 @@ var TableMap = map[Name]TableConfig{
 	IacSpecTable:           {EnableTenant: true},
 	IacSpecNodeTable:       {EnableTenant: true},
 	IacStateTable:          {EnableTenant: true},
+	IacRunTable:            {},
 }
 
 // Register 注册表名

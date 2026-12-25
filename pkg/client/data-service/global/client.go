@@ -83,6 +83,7 @@ type Client struct {
 	IacRepository     *IacRepositoryClient
 	IacSpec           *IacSpecClient
 	IacSpecNode       *IacSpecNodeClient
+	IacRun            *IacRunClient
 	IacState          *IacStateClient
 }
 
@@ -143,6 +144,7 @@ func NewClient(client rest.ClientInterface) *Client {
 		IacRepository:           NewIacRepositoryClient(client),
 		IacSpec:                 NewIacSpecClient(client),
 		IacSpecNode:             NewIacSpecNodeClient(client),
+		IacRun:                  NewIacRunClient(client),
 		IacState:                NewIacStateClient(client),
 	}
 }
