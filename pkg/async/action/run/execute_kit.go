@@ -20,9 +20,17 @@
 package run
 
 import (
+	"hcm/pkg/dal/table/types"
 	"hcm/pkg/kit"
 	"hcm/pkg/tools/uuid"
 )
+
+// TaskMeta task metadata for action execution.
+type TaskMeta struct {
+	FlowID     string
+	TaskID     string
+	PrevResult types.JsonField
+}
 
 // ExecuteKit is a kit using by action
 type ExecuteKit interface {
@@ -30,6 +38,9 @@ type ExecuteKit interface {
 	AsyncKit() *kit.Kit
 	KitWithNewRid() *kit.Kit
 	ShareData() ShareDataOperator
+	FlowID() string
+	TaskID() string
+	PrevResult() types.JsonField
 }
 
 // ShareDataOperator used to operate share data
@@ -41,9 +52,15 @@ type ShareDataOperator interface {
 
 // NewExecuteContext new execute context for task exec.
 func NewExecuteContext(kt *kit.Kit, shareData ShareDataOperator) ExecuteKit {
+	return NewExecuteContextWithMeta(kt, shareData, TaskMeta{})
+}
+
+// NewExecuteContextWithMeta new execute context with task metadata.
+func NewExecuteContextWithMeta(kt *kit.Kit, shareData ShareDataOperator, meta TaskMeta) ExecuteKit {
 	return &DefExecuteContext{
 		kit:       kt,
 		shareData: shareData,
+		meta:      meta,
 	}
 }
 
@@ -51,6 +68,7 @@ func NewExecuteContext(kt *kit.Kit, shareData ShareDataOperator) ExecuteKit {
 type DefExecuteContext struct {
 	kit       *kit.Kit
 	shareData ShareDataOperator
+	meta      TaskMeta
 }
 
 // KitWithNewRid return kit with new rid.
@@ -71,4 +89,19 @@ func (ctx *DefExecuteContext) Kit() *kit.Kit {
 // ShareData return share data.
 func (ctx *DefExecuteContext) ShareData() ShareDataOperator {
 	return ctx.shareData
+}
+
+// FlowID return current task flow id.
+func (ctx *DefExecuteContext) FlowID() string {
+	return ctx.meta.FlowID
+}
+
+// TaskID return current task id.
+func (ctx *DefExecuteContext) TaskID() string {
+	return ctx.meta.TaskID
+}
+
+// PrevResult return persisted async_flow_task.result before this execution.
+func (ctx *DefExecuteContext) PrevResult() types.JsonField {
+	return ctx.meta.PrevResult
 }

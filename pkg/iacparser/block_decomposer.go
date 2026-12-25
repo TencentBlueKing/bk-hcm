@@ -24,6 +24,7 @@ import (
 	"sort"
 	"strings"
 
+	"hcm/pkg/criteria/constant"
 	"hcm/pkg/criteria/enumor"
 	cvt "hcm/pkg/tools/converter"
 	"hcm/pkg/tools/maps"
@@ -548,8 +549,8 @@ func evalStaticStringSlice(expr hclsyntax.Expression, ctx *moduleEvalCtx) ([]str
 func parseIgnoreChanges(expr hclsyntax.Expression, ctx *moduleEvalCtx) ([]string, error) {
 	// ScopeTraversalExpr 对应不加引号的裸关键字写法 ignore_changes = all
 	st, ok := expr.(*hclsyntax.ScopeTraversalExpr)
-	if ok && len(st.Traversal) == 1 && st.Traversal.RootName() == "all" {
-		return []string{"all"}, nil
+	if ok && len(st.Traversal) == 1 && st.Traversal.RootName() == constant.IaCIgnoreChangesAll {
+		return []string{constant.IaCIgnoreChangesAll}, nil
 	}
 	// TupleConsExpr 对应方括号列表写法 ignore_changes = [...]
 	tup, ok := expr.(*hclsyntax.TupleConsExpr)
