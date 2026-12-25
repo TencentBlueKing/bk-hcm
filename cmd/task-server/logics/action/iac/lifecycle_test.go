@@ -26,6 +26,7 @@ import (
 	"hcm/pkg/iac/iacstate"
 	"hcm/pkg/iacparser"
 	cvt "hcm/pkg/tools/converter"
+	toolsjson "hcm/pkg/tools/json"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -89,7 +90,7 @@ func TestApplyIgnoreChangesExactPrefixAllZeroAndDeepCopy(t *testing.T) {
 		IgnoreChanges: []string{"all"},
 	}, baseEval())
 	require.NoError(t, err)
-	assert.True(t, deepEqualJSON(prior.State, allOut))
+	assert.True(t, toolsjson.DeepEqual(prior.State, allOut))
 	allOut["tags"].(map[string]any)["owner"] = "mutated"
 	assert.Equal(t, "alice", prior.State["tags"].(map[string]any)["owner"])
 }

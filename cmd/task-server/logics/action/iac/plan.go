@@ -37,6 +37,7 @@ import (
 	"hcm/pkg/kit"
 	"hcm/pkg/logs"
 	cvt "hcm/pkg/tools/converter"
+	toolsjson "hcm/pkg/tools/json"
 	"hcm/pkg/tools/maps"
 )
 
@@ -309,7 +310,7 @@ func resolveResourceHasDiff(param *taskserver.PlanNodeTaskParam, resp *proto.Pla
 	if param.Prior == nil || len(resp.ReplacePaths) > 0 || len(triggeredBy) > 0 {
 		return cvt.ValToPtr(true)
 	}
-	equal := deepEqualJSON(param.Prior.State, resp.State)
+	equal := toolsjson.DeepEqual(param.Prior.State, resp.State)
 	return cvt.ValToPtr(!equal)
 }
 

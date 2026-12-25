@@ -26,6 +26,7 @@ import (
 	"hcm/pkg/iac/iacstate"
 	"hcm/pkg/iacparser"
 	cvt "hcm/pkg/tools/converter"
+	toolsjson "hcm/pkg/tools/json"
 	"hcm/pkg/tools/maps"
 )
 
@@ -135,7 +136,7 @@ func checkReplaceTriggerHit(up *UpstreamPlanInfo, attrSteps []iacparser.FieldPat
 	if !plannedOK && !priorOK {
 		return false, nil
 	}
-	return !deepEqualJSON(plannedVal, priorVal), nil
+	return !toolsjson.DeepEqual(plannedVal, priorVal), nil
 }
 
 // matchesUnknownPath 按结构化路径步骤判断属性是否命中 unknown 列表（支持精确匹配和父子前缀匹配，如 tags 命中 tags[0].value）。

@@ -450,7 +450,7 @@ func (exec *executor) runTaskOnce(task *Task, act action.Action) (needRetry bool
 }
 
 func (exec *executor) handleHoldResult(task *Task, hold *action.HoldResult) (bool, any, error) {
-	if task.Kit != nil && task.Kit.Ctx != nil && task.Kit.Ctx.Err() != nil {
+	if task.Kit != nil && task.Kit.Ctx != nil && errors.Is(task.Kit.Ctx.Err(), context.Canceled) {
 		return false, nil, context.Canceled
 	}
 	after := hold.After
@@ -467,12 +467,12 @@ func (exec *executor) handleHoldResult(task *Task, hold *action.HoldResult) (boo
 }
 
 func (exec *executor) scheduleHoldReentry(task *Task) {
-	if task.Kit != nil && task.Kit.Ctx != nil && task.Kit.Ctx.Err() != nil {
+	if task.Kit != nil && task.Kit.Ctx != nil && errors.Is(task.Kit.Ctx.Err(), context.Canceled) {
 		return
 	}
 	exec.holdMu.Lock()
+	defer exec.holdMu.Unlock()
 	if exec.holdClosed {
-		exec.holdMu.Unlock()
 		return
 	}
 	if old, exists := exec.holdTimers[task.ID]; exists {
@@ -481,37 +481,37 @@ func (exec *executor) scheduleHoldReentry(task *Task) {
 	var timer *time.Timer
 	timer = time.AfterFunc(task.HoldAfter, func() {
 		exec.holdMu.Lock()
-		if exec.holdClosed || exec.holdTimers[task.ID] != timer {
-			exec.holdMu.Unlock()
-			return
+		valid := !exec.holdClosed && exec.holdTimers[task.ID] == timer
+		if valid {
+			delete(exec.holdTimers, task.ID)
 		}
-		delete(exec.holdTimers, task.ID)
 		exec.holdMu.Unlock()
-		exec.GetSchedulerFunc().EntryTask(task)
+		if valid {
+			exec.GetSchedulerFunc().EntryTask(task)
+		}
 	})
 	exec.holdTimers[task.ID] = timer
-	exec.holdMu.Unlock()
 }
 
 func (exec *executor) stopHoldTimers(taskIDs []string) {
 	exec.holdMu.Lock()
+	defer exec.holdMu.Unlock()
 	for _, id := range taskIDs {
 		if timer, exists := exec.holdTimers[id]; exists {
 			timer.Stop()
 			delete(exec.holdTimers, id)
 		}
 	}
-	exec.holdMu.Unlock()
 }
 
 func (exec *executor) closeHoldTimers() {
 	exec.holdMu.Lock()
+	defer exec.holdMu.Unlock()
 	exec.holdClosed = true
 	for _, id := range maps.Keys(exec.holdTimers) {
 		exec.holdTimers[id].Stop()
 		delete(exec.holdTimers, id)
 	}
-	exec.holdMu.Unlock()
 }
 
 // getTimeWindow 并发安全地获取或创建指定任务类型的 TimeWindow
@@ -661,6 +661,7 @@ func (exec *executor) invokeCancelAction(kt *kit.Kit, flowID string, task model.
 	cancelTask := action.CancelTask{
 		FlowID: flowID,
 		TaskID: task.ID,
+		State:  task.State,
 		Params: task.Params,
 		Result: task.Result,
 	}

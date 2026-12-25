@@ -24,6 +24,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
 	"time"
 
@@ -34,6 +36,7 @@ import (
 	"hcm/pkg/async/action"
 	"hcm/pkg/criteria/constant"
 	"hcm/pkg/criteria/enumor"
+	"hcm/pkg/criteria/errf"
 	"hcm/pkg/dal/table/types"
 	"hcm/pkg/kit"
 	"hcm/pkg/logs"
@@ -96,13 +99,51 @@ func (a ActionIaCApplyNode) resumeAsyncApply(kt *kit.Kit, flowID string,
 		CommonInstanceReq: resolveApplyCommonInstanceReq(param),
 		ApplyID:           ckpt.ApplyID,
 	})
-	if err != nil {
-		return &taskserver.ApplyTaskResult{}, failApplyNode(kt, param, err, nil)
+	if err == nil {
+		return a.handleExecuteResult(kt, flowID, param, resp)
 	}
-	return a.handleExecuteResult(kt, flowID, param, resp)
+	if errors.Is(err, context.Canceled) || errf.IsContextCanceled(err) {
+		return nil, err
+	}
+	nextCkpt := &taskserver.ApplyTaskResult{
+		ApplyID:      ckpt.ApplyID,
+		PollErrCount: ckpt.PollErrCount + 1,
+	}
+	if isRetryableGetResultErr(err) && nextCkpt.PollErrCount <= constant.DefaultIaCAsyncMaxPollErrRetries {
+		secrets := extractPriorPrivateSecrets(param.Prior)
+		logs.Warnf("iac apply get_result retryable error, hold and retry, flow_id: %s, block_id: %s, "+
+			"apply_id: %s, poll_err_count: %d/%d, err: %s, rid: %s", flowID, param.BlockID, ckpt.ApplyID,
+			nextCkpt.PollErrCount, constant.DefaultIaCAsyncMaxPollErrRetries,
+			sanitizeSensitive(err.Error(), secrets...), kt.Rid)
+		return &action.HoldResult{
+			Checkpoint: nextCkpt,
+			After:      time.Duration(constant.DefaultIaCAsyncInitialPollIntervalSec) * time.Second,
+		}, nil
+	}
+	return &taskserver.ApplyTaskResult{ApplyID: ckpt.ApplyID}, failApplyNode(kt, param, err, nil)
 }
 
-// Cancel 实现 action.CancelAction，取消时通知远端停任务并把 task_detail 改成 cancel。
+func isRetryableGetResultErr(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	var ef *errf.ErrorF
+	if errors.As(err, &ef) {
+		switch ef.Code {
+		case errf.Aborted, errf.TooManyRequest, errf.UnHealthy, errf.Unknown:
+			return true
+		default:
+			return false
+		}
+	}
+	return strings.Contains(err.Error(), "http request failed: 5")
+}
+
+// Cancel 实现 action.CancelAction，取消时通知远端停任务，并把非失败节点的 task_detail 改成 cancel。
 // 出错只打日志并返回 nil，不影响 CancelFlow 继续取消其他任务。
 func (a ActionIaCApplyNode) Cancel(kt *kit.Kit, task action.CancelTask) error {
 	param := new(taskserver.ApplyNodeTaskParam)
@@ -122,6 +163,9 @@ func (a ActionIaCApplyNode) Cancel(kt *kit.Kit, task action.CancelTask) error {
 	cancelReason := "canceled by flow cancel"
 	if ckpt != nil && strings.TrimSpace(ckpt.ApplyID) != "" {
 		cancelReason = a.stopAndConverge(kt, task.FlowID, task.TaskID, param, ckpt.ApplyID)
+	}
+	if task.State == enumor.TaskFailed {
+		return nil
 	}
 	markCancelDetail(kt, param.TaskDetailID, cancelReason)
 	return nil

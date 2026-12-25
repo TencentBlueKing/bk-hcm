@@ -123,5 +123,6 @@ func (p *ApplyNodeTaskParam) Validate() error {
 
 // ApplyTaskResult IaC Apply 节点异步挂起时的检查点，写入 async_flow_task.result，终态时会清空为 {}。
 type ApplyTaskResult struct {
-	ApplyID string `json:"apply_id,omitempty"`
+	ApplyID      string `json:"apply_id,omitempty"`
+	PollErrCount int    `json:"poll_err_count,omitempty"`
 }

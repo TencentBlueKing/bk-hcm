@@ -17,26 +17,30 @@
  * to the current version of the project delivered to anyone in the future.
  */
 
-package actioniac
+package json
 
 import (
-	"fmt"
+	"testing"
 
-	cvt "hcm/pkg/tools/converter"
-	toolsjson "hcm/pkg/tools/json"
+	"github.com/stretchr/testify/assert"
 )
 
-// deepEqualJSON 按规范化 JSON 字符串（按键排序）比对两个值，避免 int/float64 反序列化类型差异导致误判。
-func deepEqualJSON(a, b any) bool {
-	na := cvt.NormalizeNil(a)
-	nb := cvt.NormalizeNil(b)
-	if na == nil || nb == nil {
-		return na == nil && nb == nil
-	}
-	sa, errA := toolsjson.MarshalToString(na)
-	sb, errB := toolsjson.MarshalToString(nb)
-	if errA != nil || errB != nil {
-		return fmt.Sprintf("%v", na) == fmt.Sprintf("%v", nb)
-	}
-	return sa == sb
+func TestDeepEqual(t *testing.T) {
+	var nilMap map[string]any
+	var nilSlice []any
+	var nilPtr *string
+
+	assert.True(t, DeepEqual(nil, nil))
+	assert.True(t, DeepEqual(nil, nilMap))
+	assert.True(t, DeepEqual(nil, nilSlice))
+	assert.True(t, DeepEqual(nilMap, nilPtr))
+	assert.False(t, DeepEqual(nil, map[string]any{}))
+	assert.False(t, DeepEqual(nil, []any{}))
+
+	assert.True(t, DeepEqual(int64(80), float64(80)))
+	assert.True(t, DeepEqual(
+		map[string]any{"b": 1, "a": []any{int64(2), "x"}},
+		map[string]any{"a": []any{float64(2), "x"}, "b": float64(1)},
+	))
+	assert.False(t, DeepEqual(map[string]any{"a": 1}, map[string]any{"a": 2}))
 }

@@ -21,6 +21,7 @@
 package json
 
 import (
+	"fmt"
 	"strings"
 
 	jsoniter "github.com/json-iterator/go"
@@ -62,4 +63,17 @@ func Unmarshal(data []byte, v interface{}) error {
 func UnmarshalArray(items []string, result interface{}) error {
 	strArrJSON := "[" + strings.Join(items, ",") + "]"
 	return iteratorJson.Unmarshal([]byte(strArrJSON), result)
+}
+
+// DeepEqual reports whether two values have the same canonical JSON representation.
+func DeepEqual(a, b any) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	sa, errA := MarshalToString(a)
+	sb, errB := MarshalToString(b)
+	if errA != nil || errB != nil {
+		return fmt.Sprintf("%v", a) == fmt.Sprintf("%v", b)
+	}
+	return sa == sb
 }

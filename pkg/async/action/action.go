@@ -62,6 +62,7 @@ type HoldResult struct {
 type CancelTask struct {
 	FlowID string
 	TaskID string
+	State  enumor.TaskState
 	Params types.JsonField
 	Result types.JsonField
 }
