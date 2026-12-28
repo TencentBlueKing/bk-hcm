@@ -1743,6 +1743,11 @@ export default (type: string, isSimpleShow = false, vendor?: string, options?: a
       render: ({ cell }: any) => BILL_VENDORS_MAP[cell] || '--',
     },
     {
+      label: '币种',
+      field: 'currency',
+      render: ({ cell }: { cell: string }) => CURRENCY_MAP[cell] || '--',
+    },
+    {
       label: '帐号邮箱',
       field: 'email',
     },

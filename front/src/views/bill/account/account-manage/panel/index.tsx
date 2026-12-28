@@ -53,7 +53,7 @@ export default defineComponent({
     const isSideSliderShow = ref(false);
     const curAccount = ref<any>({});
 
-    const { CommonTable } = useTable({
+    const { CommonTable, getListData } = useTable({
       tableOptions: {
         columns: [
           {
@@ -114,7 +114,7 @@ export default defineComponent({
           title={props.accountLevel === AccountLevelEnum.FirstLevel ? t('一级账号详情') : t('二级账号详情')}
           noFooter={true}>
           {props.accountLevel === AccountLevelEnum.FirstLevel ? (
-            <FirstLevelAccountDetail accountId={curAccount.value.id} />
+            <FirstLevelAccountDetail accountId={curAccount.value.id} onUpdated={() => getListData()} />
           ) : (
             <SecondLevelAccountDetail accountId={curAccount.value.id} />
           )}

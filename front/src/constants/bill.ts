@@ -66,6 +66,10 @@ export const CURRENCY_MAP = {
   [CURRENCY_ALIAS_MAP.CNY]: '人民币',
 };
 
+// 一级账号接口仅接受 USD 和 CNY，调账使用的 RMB 别名不在此范围内
+export const ROOT_ACCOUNT_CURRENCIES = ['USD', 'CNY'] as const;
+export type RootAccountCurrency = (typeof ROOT_ACCOUNT_CURRENCIES)[number];
+
 // 币种符号
 export const CURRENCY_SYMBOL_MAP = {
   [CURRENCY_ALIAS_MAP.USD]: '$',

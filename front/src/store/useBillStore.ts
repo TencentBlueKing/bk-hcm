@@ -1,5 +1,6 @@
 import { VendorEnum } from '@/common/constant';
 import { ResClassEnum } from '@/constants';
+import type { RootAccountCurrency } from '@/constants/bill';
 import http from '@/http';
 import { defineStore } from 'pinia';
 const { BK_HCM_AJAX_URL_PREFIX } = window.PROJECT_CONFIG;
@@ -30,6 +31,7 @@ export default defineStore('billStore', () => {
     managers: string[]; // 负责人，最大5个
     bak_managers: string[]; // 备份负责人
     site: string; // 站点
+    currency: RootAccountCurrency;
     dept_id: number; // 组织架构ID
     memo: string; // 备忘录
     extension: Extension; // Extension对象
@@ -55,6 +57,7 @@ export default defineStore('billStore', () => {
   const root_account_update = (
     id: string,
     data: {
+      currency?: RootAccountCurrency;
       name: string; // 名字
       managers: string[]; // 负责人，最大5个
       bak_managers: string[]; // 备份负责人
@@ -449,6 +452,7 @@ export interface IRootAccountDetail {
   managers?: string[];
   bak_managers?: string[];
   site?: string;
+  currency?: RootAccountCurrency;
   memo?: string;
   creator?: string;
   reviser?: string;
