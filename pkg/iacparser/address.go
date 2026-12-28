@@ -302,7 +302,7 @@ func ParseAddress(addr string) (*ParsedAddress, error) {
 }
 
 // StripImportSegment 去掉 import 节点地址里的 "import." 段，得到目标资源的 BlockID。
-// 不是 import 地址时原样返回，第二个返回值为 false。
+// 不是纯 import 节点地址（或带属性后缀）时原样返回，第二个返回值为 false。
 // 比如 "module.net.import.tencentcloud_vpc.existing" -> ("module.net.tencentcloud_vpc.existing", true)。
 func StripImportSegment(blockID string) (string, bool) {
 	segs, err := parseAddressString(blockID)
@@ -310,7 +310,8 @@ func StripImportSegment(blockID string) (string, bool) {
 		return blockID, false
 	}
 	parsed, err := consumePairwiseAddress(segs)
-	if err != nil || parsed.Kind != enumor.BlockKindImport || len(parsed.NodeSegments) != 3 {
+	if err != nil || parsed.Kind != enumor.BlockKindImport ||
+		len(parsed.NodeSegments) != 3 || len(parsed.AttrSegments) != 0 {
 		return blockID, false
 	}
 	stripped := make([]addrSegment, 0, len(parsed.ModuleHopSegments)+2)

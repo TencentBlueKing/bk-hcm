@@ -393,3 +393,70 @@ func TestParseAddressAndFieldPathSteps(t *testing.T) {
 		assert.Error(t, parseErr, "expected error for path %q", invalid)
 	}
 }
+
+// TestStripImportSegment 测试根模块与子模块 import 地址的段剥离以及非法/非 import 地址的透传。
+func TestStripImportSegment(t *testing.T) {
+	testCases := []struct {
+		name     string
+		input    string
+		want     string
+		stripped bool
+	}{
+		{
+			name:     "root module import",
+			input:    "import.tencentcloud_vpc.existing",
+			want:     "tencentcloud_vpc.existing",
+			stripped: true,
+		},
+		{
+			name:     "submodule import",
+			input:    "module.network.import.tencentcloud_vpc.existing",
+			want:     "module.network.tencentcloud_vpc.existing",
+			stripped: true,
+		},
+		{
+			name:     "nested submodule import with indices",
+			input:    `module.a.module.b[0].import.tencentcloud_vpc.existing["gz"]`,
+			want:     `module.a.module.b[0].tencentcloud_vpc.existing["gz"]`,
+			stripped: true,
+		},
+		{
+			name:     "regular resource untouched",
+			input:    "tencentcloud_vpc.existing",
+			want:     "tencentcloud_vpc.existing",
+			stripped: false,
+		},
+		{
+			name:     "data source untouched",
+			input:    "module.network.data.bkcmdb_biz.target",
+			want:     "module.network.data.bkcmdb_biz.target",
+			stripped: false,
+		},
+		{
+			name:     "module named import holding regular resource untouched",
+			input:    "module.import.tencentcloud_vpc.main",
+			want:     "module.import.tencentcloud_vpc.main",
+			stripped: false,
+		},
+		{
+			name:     "import address with attribute suffix rejected",
+			input:    "module.network.import.tencentcloud_vpc.existing.id",
+			want:     "module.network.import.tencentcloud_vpc.existing.id",
+			stripped: false,
+		},
+		{
+			name:     "incomplete import prefix rejected",
+			input:    "module.network.import.",
+			want:     "module.network.import.",
+			stripped: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := StripImportSegment(tc.input)
+			assert.Equal(t, tc.stripped, ok)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}

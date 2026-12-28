@@ -33,6 +33,7 @@ import (
 	"hcm/pkg/criteria/errf"
 	"hcm/pkg/dal/dao/tools"
 	tabletypes "hcm/pkg/dal/table/types"
+	"hcm/pkg/iacparser"
 	"hcm/pkg/kit"
 	"hcm/pkg/logs"
 	"hcm/pkg/runtime/filter"
@@ -192,11 +193,11 @@ func (m *StateManager) UpsertAppliedState(kt *kit.Kit, req *UpsertAppliedReq) er
 		return errf.NewFromErr(errf.InvalidParameter, err)
 	}
 
-	// import. 前缀是导入节点，落到去掉前缀的资源地址，kind 固定 resource。
+	// import 节点落库到剥离 import. 段后的目标资源地址，kind 固定 resource。
 	targetBlockID := req.BlockID
 	kind := req.Kind
-	if strings.HasPrefix(targetBlockID, constant.IacStateImportBlockPrefix) {
-		targetBlockID = strings.TrimPrefix(targetBlockID, constant.IacStateImportBlockPrefix)
+	if stripped, isImport := iacparser.StripImportSegment(targetBlockID); isImport {
+		targetBlockID = stripped
 		kind = enumor.IacStateKindResource
 	}
 

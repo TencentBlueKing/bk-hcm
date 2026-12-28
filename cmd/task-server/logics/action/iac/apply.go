@@ -173,13 +173,25 @@ func (a ActionIaCApplyNode) executeApplyOpNode(kt *kit.Kit, flowID string,
 }
 
 // evalApplyConfig 在 Apply 阶段从状态库读取上游真实输出，一次性全量求值 PendingExprs，任一报错即中断。
+// 上游为 import 节点时，状态库里存的是剥离 import. 段后的资源地址，查库前先做地址映射，查回后再按原 depID 传给 EvalBlock。
 func (a ActionIaCApplyNode) evalApplyConfig(kt *kit.Kit, param *taskserver.ApplyNodeTaskParam) (map[string]any, error) {
 	if len(param.Block.PendingExprs) == 0 {
 		return param.Block.Config, nil
 	}
-	depStates, err := a.stateMgr.GetDependencyStates(kt, param.RepositoryID, param.Block.DependsOn)
+	queryIDs := make([]string, 0, len(param.Block.DependsOn))
+	depToQuery := make(map[string]string, len(param.Block.DependsOn))
+	for _, depID := range param.Block.DependsOn {
+		queryID, _ := iacparser.StripImportSegment(depID)
+		queryIDs = append(queryIDs, queryID)
+		depToQuery[depID] = queryID
+	}
+	rawStates, err := a.stateMgr.GetDependencyStates(kt, param.RepositoryID, queryIDs)
 	if err != nil {
 		return nil, fmt.Errorf("load dependency states failed: %w", err)
+	}
+	depStates := make(map[string]map[string]any, len(depToQuery))
+	for depID, queryID := range depToQuery {
+		depStates[depID] = rawStates[queryID]
 	}
 	return iacparser.NewParser().EvalBlock(&iacparser.EvalReq{
 		Config:           param.Block.Config,

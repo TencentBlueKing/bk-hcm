@@ -27,6 +27,7 @@ import (
 	"hcm/pkg/criteria/constant"
 	"hcm/pkg/criteria/enumor"
 	"hcm/pkg/criteria/validator"
+	"hcm/pkg/iacparser"
 )
 
 // StateRecord 对应 iac_state 单行受管实例状态记录。
@@ -79,11 +80,12 @@ func (req *UpsertAppliedReq) Validate() error {
 	if err := validator.Validate.Struct(req); err != nil {
 		return err
 	}
-	if strings.HasPrefix(req.BlockID, constant.IacStateImportBlockPrefix) {
-		if len(strings.TrimPrefix(req.BlockID, constant.IacStateImportBlockPrefix)) == 0 {
-			return errors.New("import block_id missing target resource address")
-		}
+	if _, isImport := iacparser.StripImportSegment(req.BlockID); isImport {
 		return nil
+	}
+	if strings.HasPrefix(req.BlockID, constant.IacStateImportBlockPrefix) ||
+		strings.HasSuffix(req.BlockID, "."+constant.IacStateImportBlockPrefix) {
+		return errors.New("import block_id missing target resource address")
 	}
 	return req.Kind.Validate()
 }
