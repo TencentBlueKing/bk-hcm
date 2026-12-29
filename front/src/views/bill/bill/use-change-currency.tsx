@@ -12,12 +12,12 @@ const FIELD_MAP = {
 
 export default (options: any = {}) => {
   const changeCurrencyChecked = ref(false);
-  const { onlyRMB = false } = options;
+  const { onlyRMB = false, defaultCurrency = CURRENCY_ALIAS_MAP.CNY } = options;
 
   const customRender = (args: any, field: string) => {
     const { data } = args;
     const [money, converted] = FIELD_MAP[field];
-    const { currency = CURRENCY_ALIAS_MAP.CNY } = data;
+    const { currency = defaultCurrency } = data;
     const normalMoney = onlyRMB ? data[converted] : data[money];
     const normalData = formatBillSymbol(normalMoney, currency);
     if (!changeCurrencyChecked.value || currency !== CURRENCY_ALIAS_MAP.USD) {

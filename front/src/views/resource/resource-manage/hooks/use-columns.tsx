@@ -1743,6 +1743,11 @@ export default (type: string, isSimpleShow = false, vendor?: string, options?: a
       render: ({ cell }: any) => BILL_VENDORS_MAP[cell] || '--',
     },
     {
+      label: '币种',
+      field: 'currency',
+      render: ({ cell }: { cell: string }) => CURRENCY_MAP[cell] || '--',
+    },
+    {
       label: '帐号邮箱',
       field: 'email',
     },
@@ -1915,9 +1920,10 @@ export default (type: string, isSimpleShow = false, vendor?: string, options?: a
       field: 'currency',
       isDefaultShow: true,
       width: 90,
-      render: ({ cell }: any) => {
-        const value = CURRENCY_MAP[cell] ?? '人民币';
-        return <span class={['currency', cell?.toLowerCase()]}>{value}</span>;
+      render: ({ cell }: { cell: string }) => {
+        const value = CURRENCY_MAP[cell];
+        if (!value) return '--';
+        return <span class={['currency', cell.toLowerCase()]}>{value}</span>;
       },
     },
     {

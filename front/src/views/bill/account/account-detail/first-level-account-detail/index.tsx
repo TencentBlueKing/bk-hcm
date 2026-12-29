@@ -1,6 +1,8 @@
-import { computed, defineComponent, reactive, ref, watch } from 'vue';
+import { computed, defineComponent, reactive, ref, useTemplateRef, watch } from 'vue';
 import './index.scss';
 import DetailInfo from '@/views/resource/resource-manage/common/info/detail-info';
+import RootAccountCurrencyField from '../../root-account-currency-field.vue';
+import { CURRENCY_MAP } from '@/constants/bill';
 import useBillStore, { IRootAccountDetail } from '@/store/useBillStore';
 import { Button, Form, Input, Message } from 'bkui-vue';
 import { timeFormatter } from '@/common/util';
@@ -24,24 +26,26 @@ export default defineComponent({
       required: true,
     },
   },
-  setup(props) {
+  emits: ['updated'],
+  setup(props, { emit }) {
     // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
     const { formModel: detail, setFormValues: setDetail } = useFormModel({} as IRootAccountDetail);
     const billStore = useBillStore();
     const getDetail = async () => {
       const { data } = await billStore.root_account_detail(props.accountId);
-      setDetail(data);
+      setDetail({ currency: undefined, ...data });
     };
     const isEditDialogShow = ref(false);
     const isAccountEditDialogShow = ref(false);
     const buttonLoading = ref(false);
     const formDiaRef = ref(null);
-    const accountFormRef = ref(null);
+    const accountFormRef = useTemplateRef<InstanceType<typeof Form>>('accountForm');
 
     // 账号信息编辑表单
     const accountEditForm = reactive({
       name: '',
       email: '',
+      currency: detail.currency,
       managers: [] as string[],
       bak_managers: [] as string[],
       memo: '',
@@ -50,6 +54,7 @@ export default defineComponent({
     // 重置账号编辑表单
     const resetAccountEditForm = () => {
       accountEditForm.name = detail.name || '';
+      accountEditForm.currency = detail.currency;
       accountEditForm.email = detail.email || '';
       accountEditForm.managers = detail.managers ? [...detail.managers] : [];
       accountEditForm.bak_managers = detail.bak_managers ? [...detail.bak_managers] : [];
@@ -62,12 +67,14 @@ export default defineComponent({
         !isEqual(
           {
             name: accountEditForm.name,
+            currency: accountEditForm.currency,
             managers: accountEditForm.managers,
             bak_managers: accountEditForm.bak_managers,
             memo: accountEditForm.memo,
           },
           {
             name: detail.name || '',
+            currency: detail.currency,
             managers: detail.managers || [],
             bak_managers: detail.bak_managers || [],
             memo: detail.memo || '',
@@ -84,8 +91,15 @@ export default defineComponent({
     // 提交账号信息编辑
     const handleAccountUpdate = async () => {
       try {
+        await accountFormRef.value.validate();
+      } catch {
+        // 校验信息由表单项展示
+        return;
+      }
+      try {
         buttonLoading.value = true;
         await billStore.root_account_update(props.accountId, {
+          currency: accountEditForm.currency,
           name: accountEditForm.name,
           managers: accountEditForm.managers,
           bak_managers: accountEditForm.bak_managers,
@@ -96,6 +110,7 @@ export default defineComponent({
           theme: 'success',
         });
         isAccountEditDialogShow.value = false;
+        emit('updated');
         getDetail();
       } finally {
         buttonLoading.value = false;
@@ -257,6 +272,7 @@ export default defineComponent({
           fields={[
             { prop: 'name', name: '一级账号名称' },
             { prop: 'cloud_id', name: '一级账号ID' },
+            { prop: 'currency', name: '币种', render: () => CURRENCY_MAP[detail.currency ?? ''] || '--' },
             { prop: 'email', name: '账号邮箱' },
             { prop: 'managers', name: '主负责人' },
             { prop: 'bak_managers', name: '备份负责人' },
@@ -355,10 +371,11 @@ export default defineComponent({
           width={680}>
           {{
             default: () => (
-              <Form labelWidth={130} model={accountEditForm} ref={accountFormRef} formType='vertical'>
+              <Form labelWidth={130} model={accountEditForm} ref='accountForm' formType='vertical'>
                 <FormItem label='一级账号名称' property='name'>
                   <Input v-model={accountEditForm.name} placeholder='请输入一级账号名称' />
                 </FormItem>
+                <RootAccountCurrencyField v-model={accountEditForm.currency} />
                 <FormItem label='主负责人' property='managers'>
                   <HcmFormUser v-model={accountEditForm.managers} />
                 </FormItem>

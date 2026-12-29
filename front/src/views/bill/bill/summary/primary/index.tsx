@@ -26,7 +26,7 @@ export default defineComponent({
     const { usePrimaryHandler } = pluginHandler;
     const { renderOperation } = usePrimaryHandler();
 
-    const { handleChangeCurrencyChecked, customRender } = useChangeCurrency();
+    const { handleChangeCurrencyChecked, customRender } = useChangeCurrency({ defaultCurrency: '' });
     const { columns, settings } = useColumns('billsRootAccountSummary', false, '', { customRender });
 
     const confirmBillDialogRef = ref();

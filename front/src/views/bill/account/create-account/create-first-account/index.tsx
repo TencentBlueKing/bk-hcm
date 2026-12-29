@@ -1,4 +1,4 @@
-import { defineComponent, reactive, ref, watchEffect } from 'vue';
+import { defineComponent, reactive, ref, useTemplateRef, watchEffect } from 'vue';
 import './index.scss';
 import CommonCard from '@/components/CommonCard';
 import { Button, Form, Input, Message, Select } from 'bkui-vue';
@@ -8,6 +8,8 @@ import { VendorEnum, AccountVerifyEnum } from '@/common/constant';
 import MemberSelect from '@/components/MemberSelect';
 import { useUserStore } from '@/store';
 import { useRouter } from 'vue-router';
+import RootAccountCurrencyField from '../../root-account-currency-field.vue';
+import type { RootAccountCurrency } from '@/constants/bill';
 import useBillStore from '@/store/useBillStore';
 import successIcon from '@/assets/image/corret-fill.png';
 import failedIcon from '@/assets/image/delete-fill.png';
@@ -25,7 +27,7 @@ export default defineComponent({
     const userStore = useUserStore();
     const router = useRouter();
     const billStore = useBillStore();
-    const formRef = ref();
+    const formRef = useTemplateRef<InstanceType<typeof Form>>('form');
 
     const formModel = reactive({
       name: '', // 名字
@@ -34,6 +36,7 @@ export default defineComponent({
       managers: [], // 负责人数组
       bak_managers: [], // 备份负责人数组
       site: 'china', // 站点
+      currency: ref<RootAccountCurrency>(),
       dept_id: -1, // 组织架构ID
       memo: '', // 备忘录
       extension: {}, // 扩展字段对象
@@ -49,7 +52,12 @@ export default defineComponent({
     const { curExtension, isValidateDiasbled, handleValidate, isValidateLoading } = useSecretExtension(formModel);
 
     const handleSubmit = async () => {
-      await formRef.value.validate();
+      try {
+        await formRef.value.validate();
+      } catch {
+        // 校验信息由表单项展示
+        return;
+      }
       formModel.extension = Object.entries({
         ...curExtension.value.input,
         ...curExtension.value.output1,
@@ -110,7 +118,7 @@ export default defineComponent({
               formType='vertical'
               model={formModel}
               auto-check
-              ref={formRef}
+              ref='form'
               rules={{
                 name: [
                   {
@@ -132,6 +140,7 @@ export default defineComponent({
               <FormItem label='帐号名称' required property='name'>
                 <Input v-model={formModel.name} placeholder='请输入账号名称'></Input>
               </FormItem>
+              <RootAccountCurrencyField v-model={formModel.currency} />
               <FormItem label='帐号邮箱' required property='email'>
                 <Input v-model={formModel.email} suffix='@tencent.com'></Input>
               </FormItem>
