@@ -15,6 +15,7 @@ export default defineComponent({
     },
     autoSelect: Boolean,
     disabled: Boolean,
+    withValidate: { type: Boolean, default: true },
   },
   emits: ['update:modelValue', 'accountChange'],
   setup(props, { emit }) {
@@ -63,6 +64,7 @@ export default defineComponent({
     return () => (
       <Select
         disabled={props.disabled}
+        withValidate={props.withValidate}
         v-model={selectedValue.value}
         multiple={props.multiple}
         multipleMode={props.multiple ? 'tag' : ''}

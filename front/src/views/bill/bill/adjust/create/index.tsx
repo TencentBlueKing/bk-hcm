@@ -153,6 +153,7 @@ export default defineComponent({
               <Form.FormItem label={t('一级账号')} required property='root_account_id'>
                 <PrimaryAccountSelector
                   key={formModel.vendor}
+                  withValidate={false}
                   disabled={props.edit}
                   v-model={formModel.root_account_id}
                   multiple={false}
