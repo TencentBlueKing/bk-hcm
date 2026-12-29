@@ -269,13 +269,30 @@ const menus: IMenu[] = [
 // 受控菜单是否可见：单页菜单看自身 viewId，容器菜单按 menuId 关联视图 OR 聚合
 export const isMenuAuthorized = (menu: IMenu, authStore: IViewAuthChecker) => isMenuIdAuthorized(menu.id, authStore);
 
-const filter = (items: IMenu[]): IMenu[] =>
-  items
+const filter = (items: IMenu[]): IMenu[] => {
+  // 同分组只需在任一项声明 groupIcon：先从完整定义收集再回填到保留项，
+  // 避免分组首项因 visibility 或视图权限 hideMenu 隐藏后丢失分组图标
+  const groupIcons = new Map<string, string>();
+  items.forEach((item) => {
+    if (item.group && item.groupIcon && !groupIcons.has(item.group)) {
+      groupIcons.set(item.group, item.groupIcon);
+    }
+  });
+
+  return items
     .filter((item) => {
       if (!Object.prototype.hasOwnProperty.call(item, 'visibility')) return true;
       return typeof item.visibility === 'function' ? item.visibility() : !!item.visibility;
     })
-    .map((item) => (item.menu?.length ? { ...item, menu: filter(item.menu) } : item));
+    .map((item) => {
+      const groupIcon = item.groupIcon ?? (item.group ? groupIcons.get(item.group) : undefined);
+      return {
+        ...item,
+        ...(groupIcon ? { groupIcon } : {}),
+        ...(item.menu?.length ? { menu: filter(item.menu) } : {}),
+      };
+    });
+};
 
 /** 顶栏：一级菜单按 visibility 过滤 */
 export const getMenus = () => filter(menus);
