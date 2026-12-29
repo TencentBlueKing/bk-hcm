@@ -120,6 +120,7 @@ func (relDao *DiskCvmRelDao) ListDiskLeftJoinRel(kt *kit.Kit, opt *types.ListOpt
 
 	columnTypes := disk.DiskColumns.ColumnTypes()
 	columnTypes["extension.resource_group_name"] = enumor.String
+	columnTypes["extension.zones"] = enumor.Json
 	if err := opt.Validate(filter.NewExprOption(filter.RuleFields(columnTypes)),
 		core.NewDefaultPageOption()); err != nil {
 		return nil, err
