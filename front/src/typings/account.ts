@@ -118,7 +118,9 @@ export interface IAccountItem {
   price: string;
   price_unit: string;
   memo: string;
+  bk_biz_id?: number;
   bk_biz_ids: number[];
+  usage_biz_ids?: number[];
   sync_status: string;
   sync_failed_reason: string;
   recycle_reserve_time: number;
