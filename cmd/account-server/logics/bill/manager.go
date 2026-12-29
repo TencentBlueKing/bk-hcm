@@ -181,6 +181,12 @@ func (bm *BillManager) syncTenantMainControllers(tenantKt *kit.Kit) error {
 			logs.Errorf("get root account for main account controller failed, err: %v, rid: %s", err, tenantKt.Rid)
 			return fmt.Errorf("get root account for main account controller failed, err: %w", err)
 		}
+		// 一级账号币种缺失时记录告警并跳过，不填充默认币种
+		if len(rootAccount.Currency) == 0 {
+			logs.Errorf("root account %s currency is empty, please fill it manually, rid: %s",
+				rootAccount.ID, tenantKt.Rid)
+			continue
+		}
 
 		opt := MainAccountControllerOption{
 			TenantID:      tenantKt.TenantID,
@@ -193,7 +199,7 @@ func (bm *BillManager) syncTenantMainControllers(tenantKt *kit.Kit) error {
 
 			RootAccountCloudID: rootAccount.CloudID,
 			MainAccountCloudID: mainAccount.CloudID,
-			DefaultCurrency:    rootAccount.DefaultCurrency(),
+			RootAccountCurrency: rootAccount.Currency,
 		}
 		ctrl, err := NewMainAccountController(&opt)
 		if err != nil {

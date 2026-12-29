@@ -42,6 +42,7 @@ type RootAccountCommonAddReq struct {
 	Managers    []string                   `json:"managers" validate:"required,max=5"`
 	BakManagers []string                   `json:"bak_managers" validate:"required,max=5"`
 	Site        enumor.RootAccountSiteType `json:"site" validate:"required"`
+	Currency    enumor.CurrencyCode        `json:"currency" validate:"required"`
 	DeptID      int64                      `json:"dept_id" validate:"omitempty"`
 	Memo        *string                    `json:"memo" validate:"omitempty"`
 }
@@ -57,25 +58,29 @@ func (req *RootAccountAddReq) Validate() error {
 	if err := validator.Validate.Struct(req); err != nil {
 		return err
 	}
-	return nil
+	return req.Currency.Validate()
 }
 
 // -------------------------- Update --------------------------
 
 // RootAccountUpdateReq ...
 type RootAccountUpdateReq struct {
-	Name        string          `json:"name" validate:"omitempty"`
-	Managers    []string        `json:"managers" validate:"omitempty,max=5"`
-	BakManagers []string        `json:"bak_managers" validate:"omitempty,max=5"`
-	Memo        *string         `json:"memo" validate:"omitempty"`
-	DeptID      int64           `json:"dept_id" validate:"omitempty,min=1"`
-	Extension   json.RawMessage `json:"extension" validate:"omitempty"`
+	Name        string              `json:"name" validate:"omitempty"`
+	Managers    []string            `json:"managers" validate:"omitempty,max=5"`
+	BakManagers []string            `json:"bak_managers" validate:"omitempty,max=5"`
+	Memo        *string             `json:"memo" validate:"omitempty"`
+	DeptID      int64               `json:"dept_id" validate:"omitempty,min=1"`
+	Currency    enumor.CurrencyCode `json:"currency" validate:"omitempty"`
+	Extension   json.RawMessage     `json:"extension" validate:"omitempty"`
 }
 
 // Validate ...
 func (req *RootAccountUpdateReq) Validate() error {
 	if err := validator.Validate.Struct(req); err != nil {
 		return err
+	}
+	if len(req.Currency) != 0 {
+		return req.Currency.Validate()
 	}
 	return nil
 }

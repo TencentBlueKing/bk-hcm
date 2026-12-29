@@ -42,6 +42,7 @@ var RootAccountColumnDescriptor = utils.ColumnDescriptors{
 	{Column: "managers", NamedC: "managers", Type: enumor.Json},
 	{Column: "bak_managers", NamedC: "bak_managers", Type: enumor.Json},
 	{Column: "site", NamedC: "site", Type: enumor.String},
+	{Column: "currency", NamedC: "currency", Type: enumor.String},
 	{Column: "dept_id", NamedC: "dept_id", Type: enumor.Numeric},
 	{Column: "memo", NamedC: "memo", Type: enumor.String},
 	{Column: "extension", NamedC: "extension", Type: enumor.Json},
@@ -69,6 +70,8 @@ type RootAccountTable struct {
 	BakManagers types.StringArray `db:"bak_managers" json:"bak_managers"`
 	// Site 站点(中国站｜国际站)
 	Site string `db:"site"`
+	// Currency 币种(USD/CNY)
+	Currency enumor.CurrencyCode `db:"currency" json:"currency"`
 	// DeptID 部门id
 	DeptID int64 `db:"dept_id" json:"dept_id"`
 	// Memo 账号信息备注
@@ -128,6 +131,13 @@ func (a RootAccountTable) InsertValidate() error {
 
 	if len(a.Site) == 0 {
 		return errors.New("site is required")
+	}
+
+	if len(a.Currency) == 0 {
+		return errors.New("currency is required")
+	}
+	if err := a.Currency.Validate(); err != nil {
+		return err
 	}
 
 	return nil

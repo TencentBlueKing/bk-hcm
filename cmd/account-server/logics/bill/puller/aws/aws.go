@@ -48,7 +48,7 @@ type AwsPuller struct {
 
 // EnsurePullTask ...
 func (hp *AwsPuller) EnsurePullTask(kt *kit.Kit, client *client.ClientSet, billSummaryMain *dsbillapi.BillSummaryMain,
-	defaultCurrency enumor.CurrencyCode) error {
+	rootAccountCurrency enumor.CurrencyCode) error {
 
 	dp := &daily.DailyPuller{
 		RootAccountID:      billSummaryMain.RootAccountID,
@@ -63,7 +63,7 @@ func (hp *AwsPuller) EnsurePullTask(kt *kit.Kit, client *client.ClientSet, billS
 		Version:            billSummaryMain.CurrentVersion,
 		BillDelay:          hp.BillDelay,
 		Client:             client,
-		DefaultCurrency:    defaultCurrency,
+		RootAccountCurrency: rootAccountCurrency,
 	}
 	return dp.EnsurePullTask(kt)
 }

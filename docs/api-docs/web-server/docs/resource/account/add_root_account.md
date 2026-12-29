@@ -17,6 +17,7 @@ POST /api/v1/account/root_accounts/add
 | managers     | string array | 是  | 负责人    |
 | bak_managers | string array | 是  | 备份负责人  |
 | site         | string       | 是  | 站点     |
+| currency     | string       | 是  | 币种（枚举值：USD、CNY） |
 | dept_id      | int          | 是  | 组织架构ID |
 | memo         | string       | 否  | 备忘录    |
 | extension    | object       | 否  | 扩展字段   |

@@ -50,8 +50,8 @@ type DailySummaryOption struct {
 	BillMonth          int                 `json:"bill_month" validate:"required"`
 	BillDay            int                 `json:"bill_day" validate:"required"`
 	VersionID          int                 `json:"version_id" validate:"required"`
-	Vendor             enumor.Vendor       `json:"vendor" validate:"required"`
-	DefaultCurrency    enumor.CurrencyCode `json:"default_currency,omitempty" validate:"omitempty"`
+	Vendor              enumor.Vendor       `json:"vendor" validate:"required"`
+	RootAccountCurrency enumor.CurrencyCode `json:"root_account_currency,omitempty" validate:"omitempty"`
 }
 
 var _ action.Action = new(DailySummaryAction)
@@ -141,7 +141,11 @@ func (act DailySummaryAction) doDailySummary(kt run.ExecuteKit, opt *DailySummar
 		return fmt.Errorf("count bill item for %v day %d failed, err %s", opt, billDay, err.Error())
 	}
 
-	currency := opt.DefaultCurrency
+	// 以一级账号币种为基准，校验账单明细币种一致后汇总
+	currency := opt.RootAccountCurrency
+	if len(currency) == 0 {
+		return fmt.Errorf("root account currency is empty for %s, please fill it manually", opt.RootAccountID)
+	}
 	cost := decimal.NewFromFloat(0)
 	count := result.Count
 
@@ -162,13 +166,24 @@ func (act DailySummaryAction) doDailySummary(kt run.ExecuteKit, opt *DailySummar
 				start, limit, opt, billDay, err.Error())
 		}
 		for _, item := range result.Details {
-			if len(item.Currency) != 0 {
-				currency = item.Currency
+			if err := checkBillItemCurrency(opt.RootAccountID, currency, item.Currency, billDay); err != nil {
+				return err
 			}
 			cost = cost.Add(item.Cost)
 		}
 	}
 	return act.syncDailySummary(kt, opt, billDay, currency, cost, count)
+}
+
+// checkBillItemCurrency 校验账单明细币种与一级账号币种是否一致，沿用 RMB = CNY 等价规则；
+// 不一致时返回含期望与实际币种的错误。
+func checkBillItemCurrency(rootAccountID string, rootCurrency, itemCurrency enumor.CurrencyCode,
+	billDay int) error {
+	if len(itemCurrency) != 0 && !rootCurrency.Equal(itemCurrency) {
+		return fmt.Errorf("bill currency mismatch with root account %s, want: %s, got: %s, day: %d",
+			rootAccountID, rootCurrency, itemCurrency, billDay)
+	}
+	return nil
 }
 
 func (act DailySummaryAction) changeTaskToAccounted(

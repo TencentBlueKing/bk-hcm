@@ -57,6 +57,7 @@ func (svc *service) GetRootAccountBasicInfo(cts *rest.Contexts) (interface{}, er
 		Managers:    dbAccount.Managers,
 		BakManagers: dbAccount.BakManagers,
 		Site:        enumor.RootAccountSiteType(dbAccount.Site),
+		Currency:    dbAccount.Currency,
 		DeptID:      dbAccount.DeptID,
 		Memo:        dbAccount.Memo,
 		Revision: core.Revision{
@@ -96,6 +97,7 @@ func (svc *service) GetRootAccount(cts *rest.Contexts) (interface{}, error) {
 		Managers:    dbAccount.Managers,
 		BakManagers: dbAccount.BakManagers,
 		Site:        enumor.RootAccountSiteType(dbAccount.Site),
+		Currency:    dbAccount.Currency,
 		DeptID:      dbAccount.DeptID,
 		Memo:        dbAccount.Memo,
 		Revision: core.Revision{

@@ -35,12 +35,13 @@ type BaseRootAccount struct {
 	Managers      []string                   `json:"managers"`
 	BakManagers   []string                   `json:"bak_managers"`
 	Site          enumor.RootAccountSiteType `json:"site"`
+	Currency      enumor.CurrencyCode        `json:"currency"`
 	DeptID        int64                      `json:"dept_id"`
 	Memo          *string                    `json:"memo"`
 	core.Revision `json:",inline"`
 }
 
-// DefaultCurrency return default currency
+// DefaultCurrency return default currency（按站点推导默认币种，保留以兼容既有调用方）
 func (a *BaseRootAccount) DefaultCurrency() enumor.CurrencyCode {
 	if a.Site == enumor.RootAccountChinaSite {
 		return enumor.CurrencyCNY

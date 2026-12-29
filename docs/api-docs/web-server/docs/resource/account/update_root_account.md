@@ -18,6 +18,7 @@ PATCH /api/v1/account/root_accounts/{account_id}
 | bak_managers | 否    | string array | 主账号备份管理者列表，最大5个 |
 | memo         | 否    | string       | 备注              |
 | dept_id      | 否    | int64        | 部门ID            |
+| currency     | 否    | string       | 币种（枚举值：USD、CNY） |
 | extension    | 否    | object       | 扩展字段            |
 
 #### extension字段说明

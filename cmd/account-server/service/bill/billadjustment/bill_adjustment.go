@@ -27,7 +27,6 @@ import (
 	"hcm/pkg/api/account-server/bill"
 	"hcm/pkg/api/core"
 	accountset "hcm/pkg/api/core/account-set"
-	billcore "hcm/pkg/api/core/bill"
 	dataservice "hcm/pkg/api/data-service"
 	dsbill "hcm/pkg/api/data-service/bill"
 	"hcm/pkg/criteria/constant"
@@ -61,19 +60,17 @@ func (b *billAdjustmentSvc) CreateBillAdjustmentItem(cts *rest.Contexts) (any, e
 		return nil, err
 	}
 
-	// 1. 校验一级账号和二级账号是否存在并匹配，查询该一级账号币种非空的最新汇总记录（兼容未来月份尚无汇总的场景）
-	summaryRootListReq := buildSummaryRootListReq(req.RootAccountID)
-	summaryRootResp, err := b.client.DataService().Global.Bill.ListBillSummaryRoot(cts.Kit, summaryRootListReq)
+	// 1. 校验一级账号和二级账号是否存在并匹配，读取一级账号的币种作为校验与落库基准
+	rootAccount, err := b.client.DataService().Global.RootAccount.GetBasicInfo(cts.Kit, req.RootAccountID)
 	if err != nil {
-		logs.Errorf("fail to list summary root for create adjustment, err: %v, rid: %s", err, cts.Kit.Rid)
+		logs.Errorf("fail to get root account for create adjustment, err: %v, rid: %s", err, cts.Kit.Rid)
 		return nil, err
 	}
-	if len(summaryRootResp.Details) == 0 {
-		return nil, fmt.Errorf("summary root not found for %s", req.RootAccountID)
+	if len(rootAccount.Currency) == 0 {
+		return nil, fmt.Errorf("root account %s currency is empty, please fill it manually", req.RootAccountID)
 	}
-	summaryRoot := summaryRootResp.Details[0]
 
-	filledItems, err := b.convBillAdjustmentCreate(cts.Kit, summaryRoot, req)
+	filledItems, err := b.convBillAdjustmentCreate(cts.Kit, &rootAccount.BaseRootAccount, req)
 	if err != nil {
 		logs.Errorf("fail to check main account: err: %v, rid: %s", err, cts.Kit.Rid)
 		return nil, err
@@ -88,38 +85,23 @@ func (b *billAdjustmentSvc) CreateBillAdjustmentItem(cts *rest.Contexts) (any, e
 	return result, nil
 }
 
-// buildSummaryRootListReq 构建查询一级账号币种非空的最新汇总记录请求。
-func buildSummaryRootListReq(rootAccountID string) *dsbill.BillSummaryRootListReq {
-	return &dsbill.BillSummaryRootListReq{
-		Filter: tools.ExpressionAnd(
-			tools.RuleEqual("root_account_id", rootAccountID),
-			tools.RuleNotEqual("currency", ""),
-		),
-		Page: &core.BasePage{
-			Start: 0,
-			Limit: 1,
-			Sort:  "created_at",
-			Order: core.Descending,
-		},
-	}
-}
-
-func (b *billAdjustmentSvc) convBillAdjustmentCreate(kt *kit.Kit, summaryRoot *billcore.SummaryRoot,
+// convBillAdjustmentCreate 校验调账项币种与一级账号币种一致，并组装落库请求。
+func (b *billAdjustmentSvc) convBillAdjustmentCreate(kt *kit.Kit, rootAccount *accountset.BaseRootAccount,
 	req *bill.BatchBillAdjustmentItemCreateReq) ([]dsbill.BillAdjustmentItemCreateReq, error) {
 
 	dsReq := make([]dsbill.BillAdjustmentItemCreateReq, 0, len(req.Items))
 	mainAccountIdMap := make(map[string]struct{})
 	for i, item := range req.Items {
 		if item.RootAccountID == "" {
-			item.RootAccountID = summaryRoot.RootAccountID
+			item.RootAccountID = rootAccount.ID
 		}
-		if item.RootAccountID != summaryRoot.RootAccountID {
+		if item.RootAccountID != rootAccount.ID {
 			return nil, fmt.Errorf("root account id does not match, want: %s, given: %s",
-				summaryRoot.RootAccountID, item.RootAccountID)
+				rootAccount.ID, item.RootAccountID)
 		}
-		if !item.Currency.Equal(summaryRoot.Currency) {
-			return nil, fmt.Errorf("currency mismatch root account summary at idx %d, want: %s, got: %s",
-				i, summaryRoot.Currency, item.Currency)
+		if !item.Currency.Equal(rootAccount.Currency) {
+			return nil, fmt.Errorf("currency mismatch root account at idx %d, want: %s, got: %s",
+				i, rootAccount.Currency, item.Currency)
 		}
 		dsReq = append(dsReq, dsbill.BillAdjustmentItemCreateReq{
 			RootAccountID: item.RootAccountID,
@@ -134,7 +116,7 @@ func (b *billAdjustmentSvc) convBillAdjustmentCreate(kt *kit.Kit, summaryRoot *b
 			Type:          item.Type,
 			ResClass:      item.ResClass,
 			Operator:      kt.User,
-			Currency:      summaryRoot.Currency,
+			Currency:      rootAccount.Currency,
 			Cost:          item.Cost,
 			RMBCost:       item.RmbCost,
 			Memo:          item.Memo,
@@ -144,7 +126,7 @@ func (b *billAdjustmentSvc) convBillAdjustmentCreate(kt *kit.Kit, summaryRoot *b
 	mainAccountReq := &core.ListReq{
 		Fields: []string{"id"},
 		Filter: tools.ExpressionAnd(
-			tools.RuleEqual("parent_account_id", summaryRoot.RootAccountID),
+			tools.RuleEqual("parent_account_id", rootAccount.ID),
 			tools.RuleIn("id", cvt.MapKeyToStringSlice(mainAccountIdMap)),
 		),
 		Page: core.NewDefaultBasePage(),

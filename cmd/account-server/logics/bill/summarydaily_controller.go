@@ -69,7 +69,7 @@ func NewMainSummaryDailyController(opt *MainAccountControllerOption) (*MainSumma
 		ProductID:       opt.ProductID,
 		BkBizID:         opt.BkBizID,
 		Vendor:          opt.Vendor,
-		DefaultCurrency: opt.DefaultCurrency,
+		RootAccountCurrency: opt.RootAccountCurrency,
 
 		RootAccountCloudID: opt.RootAccountCloudID,
 		MainAccountCloudID: opt.MainAccountCloudID,
@@ -86,7 +86,7 @@ type MainSummaryDailyController struct {
 	ProductID       int64
 	BkBizID         int64
 	Vendor          enumor.Vendor
-	DefaultCurrency enumor.CurrencyCode
+	RootAccountCurrency enumor.CurrencyCode
 
 	RootAccountCloudID string
 	MainAccountCloudID string
@@ -252,7 +252,7 @@ func (msdc *MainSummaryDailyController) createDailySummaryTask(
 		BillMonth:          billMonth,
 		BillDay:            billDay,
 		VersionID:          summary.CurrentVersion,
-		DefaultCurrency:    msdc.DefaultCurrency,
+		RootAccountCurrency: msdc.RootAccountCurrency,
 	}
 	taskReq := &taskserver.AddCustomFlowReq{
 		Name:  enumor.FlowBillDailySummary,

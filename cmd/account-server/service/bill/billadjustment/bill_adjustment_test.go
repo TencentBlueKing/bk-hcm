@@ -22,41 +22,46 @@ package billadjustment
 import (
 	"testing"
 
-	"hcm/pkg/api/core"
-	tablebill "hcm/pkg/dal/table/bill"
-	"hcm/pkg/runtime/filter"
+	"hcm/pkg/api/account-server/bill"
+	accountset "hcm/pkg/api/core/account-set"
+	"hcm/pkg/criteria/enumor"
+	"hcm/pkg/kit"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestBuildSummaryRootListReq(t *testing.T) {
-	req := buildSummaryRootListReq("root-1")
-	require.NotNil(t, req)
-	require.NoError(t, req.Validate())
-	require.NotNil(t, req.Filter)
-	require.NotNil(t, req.Page)
-	require.NoError(t, req.Filter.Validate(
-		filter.NewExprOption(filter.RuleFields(tablebill.AccountBillSummaryRootColumns.ColumnTypes()))))
-	require.NoError(t, req.Page.Validate(core.NewDefaultPageOption()))
+// TestConvBillAdjustmentCreateCurrency 覆盖调账创建以一级账号币种为基准的币种校验。
+func TestConvBillAdjustmentCreateCurrency(t *testing.T) {
+	rootAccount := &accountset.BaseRootAccount{
+		ID:       "root-1",
+		Currency: enumor.CurrencyCNY,
+	}
+	svc := &billAdjustmentSvc{}
 
-	assert.Equal(t, filter.And, req.Filter.Op)
-	require.Len(t, req.Filter.Rules, 2)
+	// 币种与一级账号不一致（含期望与实际币种）时报错
+	badReq := &bill.BatchBillAdjustmentItemCreateReq{
+		Vendor: enumor.Aws,
+		Items: []bill.BillAdjustmentItemCreateReq{
+			{MainAccountID: "main-1", Currency: enumor.CurrencyUSD},
+		},
+	}
+	_, err := svc.convBillAdjustmentCreate(&kit.Kit{}, rootAccount, badReq)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CNY")
+	assert.Contains(t, err.Error(), "USD")
 
-	rootRule, ok := req.Filter.Rules[0].(*filter.AtomRule)
-	require.True(t, ok)
-	assert.Equal(t, "root_account_id", rootRule.Field)
-	assert.Equal(t, filter.Equal.Factory(), rootRule.Op)
-	assert.Equal(t, "root-1", rootRule.Value)
+	// 一级账号 ID 不匹配时报错
+	badRootReq := &bill.BatchBillAdjustmentItemCreateReq{
+		Vendor: enumor.Aws,
+		Items: []bill.BillAdjustmentItemCreateReq{
+			{RootAccountID: "root-other", MainAccountID: "main-1", Currency: enumor.CurrencyCNY},
+		},
+	}
+	_, err = svc.convBillAdjustmentCreate(&kit.Kit{}, rootAccount, badRootReq)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "root account id does not match")
 
-	currencyRule, ok := req.Filter.Rules[1].(*filter.AtomRule)
-	require.True(t, ok)
-	assert.Equal(t, "currency", currencyRule.Field)
-	assert.Equal(t, filter.NotEqual.Factory(), currencyRule.Op)
-	assert.Equal(t, "", currencyRule.Value)
-
-	assert.Equal(t, uint32(0), req.Page.Start)
-	assert.Equal(t, uint(1), req.Page.Limit)
-	assert.Equal(t, "created_at", req.Page.Sort)
-	assert.Equal(t, core.Descending, req.Page.Order)
+	// RMB = CNY 别名等价，不因别名差异误报币种不匹配
+	assert.True(t, rootAccount.Currency.Equal(enumor.CurrencyRMBAlias))
 }

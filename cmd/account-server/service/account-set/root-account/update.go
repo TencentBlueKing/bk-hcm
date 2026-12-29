@@ -120,6 +120,7 @@ func (s *service) updateForAws(cts *rest.Contexts, req *proto.RootAccountUpdateR
 			BakManagers: req.BakManagers,
 			Memo:        req.Memo,
 			DeptID:      req.DeptID,
+			Currency:    req.Currency,
 			Extension:   shouldUpdatedExtension,
 		},
 	)
@@ -168,6 +169,7 @@ func (s *service) updateForGcp(cts *rest.Contexts, req *proto.RootAccountUpdateR
 			BakManagers: req.BakManagers,
 			Memo:        req.Memo,
 			DeptID:      req.DeptID,
+			Currency:    req.Currency,
 			Extension:   shouldUpdatedExtension,
 		},
 	)
@@ -216,6 +218,7 @@ func (s *service) updateForAzure(cts *rest.Contexts, req *proto.RootAccountUpdat
 			BakManagers: req.BakManagers,
 			Memo:        req.Memo,
 			DeptID:      req.DeptID,
+			Currency:    req.Currency,
 			Extension:   shouldUpdatedExtension,
 		},
 	)
@@ -264,6 +267,7 @@ func (s *service) updateForHuaWei(cts *rest.Contexts, req *proto.RootAccountUpda
 			BakManagers: req.BakManagers,
 			Memo:        req.Memo,
 			DeptID:      req.DeptID,
+			Currency:    req.Currency,
 			Extension:   shouldUpdatedExtension,
 		},
 	)
@@ -306,6 +310,7 @@ func (s *service) updateForZenlayer(cts *rest.Contexts, req *proto.RootAccountUp
 			BakManagers: req.BakManagers,
 			Memo:        req.Memo,
 			DeptID:      req.DeptID,
+			Currency:    req.Currency,
 			Extension:   shouldUpdatedExtension,
 		},
 	)
@@ -348,6 +353,7 @@ func (s *service) updateForKaopu(cts *rest.Contexts, req *proto.RootAccountUpdat
 			BakManagers: req.BakManagers,
 			Memo:        req.Memo,
 			DeptID:      req.DeptID,
+			Currency:    req.Currency,
 			Extension:   shouldUpdatedExtension,
 		},
 	)

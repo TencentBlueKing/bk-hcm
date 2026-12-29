@@ -104,6 +104,7 @@ POST /api/v1/account/root_accounts/list
 | managers            | json   | 主账号管理者列表   |
 | bak_managers        | json   | 主账号备份管理者列表 |
 | site                | string | 站点         |
+| currency            | string | 币种 |
 | dept_id             | int    | 部门ID       |
 | memo                | string | 备注         |
 | extension           | json   | 扩展字段       |
@@ -132,6 +133,7 @@ POST /api/v1/account/root_accounts/list
                 "managers": ["xxx","xxx"],    // string,负责人，最大5个
                 "bak_managers": ["xxx","xxx"],// string,备份负责人
                 "site": "international",                // string,站点
+                "currency": "USD",                      // string,币种
                 "dept_id": 1234,                        // int,组织架构ID
                 "memo": "xxxxx",                        // string,备忘录
                 "creator": "xx",                        // string,创建者
@@ -172,6 +174,7 @@ POST /api/v1/account/root_accounts/list
 | managers     | string array | 主账号管理者列表   |
 | bak_managers | string array | 主账号备份管理者列表 |
 | site         | string       | 站点         |
+| currency     | string       | 币种 |
 | dept_id      | int          | 部门ID       |
 | memo         | string       | 备注         |
 | creator      | string       | 创建者        |

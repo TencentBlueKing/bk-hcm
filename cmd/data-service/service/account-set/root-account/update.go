@@ -78,6 +78,7 @@ func updateRootAccount[T dataproto.RootAccountExtensionUpdateReq, PT dataproto.R
 		BakManagers: req.BakManagers,
 		DeptID:      req.DeptID,
 		Memo:        req.Memo,
+		Currency:    req.Currency,
 		Reviser:     cts.Kit.User,
 	}
 

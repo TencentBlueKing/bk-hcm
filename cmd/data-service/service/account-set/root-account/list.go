@@ -69,6 +69,7 @@ func (svc *service) ListRootAccount(cts *rest.Contexts) (interface{}, error) {
 			Managers:    account.Managers,
 			BakManagers: account.BakManagers,
 			Site:        enumor.RootAccountSiteType(account.Site),
+			Currency:    account.Currency,
 			DeptID:      account.DeptID,
 			Memo:        account.Memo,
 			Revision: core.Revision{

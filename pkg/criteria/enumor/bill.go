@@ -77,6 +77,16 @@ func (b BillDayNumber) Validate() error {
 // CurrencyCode 货币代码
 type CurrencyCode string
 
+// Validate the CurrencyCode is valid or not
+func (c CurrencyCode) Validate() error {
+	switch c {
+	case CurrencyUSD, CurrencyCNY:
+	default:
+		return fmt.Errorf("unsupported currency code: %s", c)
+	}
+	return nil
+}
+
 // Equal 判断两个币种是否相同。RMB 与 CNY 都表示人民币，比较时视为同一币种。
 func (c CurrencyCode) Equal(other CurrencyCode) bool {
 	return c.canonical() == other.canonical()

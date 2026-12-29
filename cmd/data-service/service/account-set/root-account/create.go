@@ -103,6 +103,7 @@ func createAccount[T dataproto.RootAccountExtensionCreateReq, PT dataproto.RootS
 			Managers:    req.Managers,
 			BakManagers: req.BakManagers,
 			Site:        string(req.Site),
+			Currency:    req.Currency,
 			DeptID:      req.DeptID,
 			Memo:        req.Memo,
 			Extension:   tabletype.JsonField(extensionJson),

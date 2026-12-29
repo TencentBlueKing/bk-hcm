@@ -90,9 +90,14 @@ func (s *service) ListRootAccountSummary(cts *rest.Contexts) (interface{}, error
 	details := make([]asbillapi.BillSummaryRootResult, len(summaryResp.Details))
 	for idx := range summaryResp.Details {
 		summary := summaryResp.Details[idx]
+		rootAccount := cvt.PtrToVal(rootMap[summary.RootAccountID])
+		// 汇总页展示的币种取一级账号的 currency 字段
+		if len(rootAccount.Currency) != 0 {
+			summary.Currency = rootAccount.Currency
+		}
 		details[idx] = asbillapi.BillSummaryRootResult{
 			SummaryRoot:     summary,
-			RootAccountName: cvt.PtrToVal(rootMap[summary.RootAccountID]).Name,
+			RootAccountName: rootAccount.Name,
 		}
 	}
 
@@ -108,7 +113,7 @@ func (s *service) listRootAccount(kt *kit.Kit, accountIDs []string) (map[string]
 	rootAccountReq := &core.ListReq{
 		Filter: tools.ContainersExpression("id", accountIDs),
 		Page:   core.NewDefaultBasePage(),
-		Fields: []string{"id", "cloud_id", "name"},
+		Fields: []string{"id", "cloud_id", "name", "currency"},
 	}
 	accountResp, err := s.client.DataService().Global.RootAccount.List(kt, rootAccountReq)
 	if err != nil {

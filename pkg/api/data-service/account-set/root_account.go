@@ -155,6 +155,7 @@ type RootAccountCreateReq[T RootAccountExtensionCreateReq] struct {
 	Managers    []string                   `json:"managers" validate:"required"`
 	BakManagers []string                   `json:"bak_managers" validate:"required"`
 	Site        enumor.RootAccountSiteType `json:"site" validate:"required"`
+	Currency    enumor.CurrencyCode        `json:"currency" validate:"required"`
 	DeptID      int64                      `json:"dept_id" validate:"required"`
 	Memo        *string                    `json:"memo" validate:"required"`
 	Extension   *T                         `json:"extension" validate:"required"`
@@ -162,7 +163,10 @@ type RootAccountCreateReq[T RootAccountExtensionCreateReq] struct {
 
 // Validate ...
 func (c *RootAccountCreateReq[T]) Validate() error {
-	return validator.Validate.Struct(c)
+	if err := validator.Validate.Struct(c); err != nil {
+		return err
+	}
+	return c.Currency.Validate()
 }
 
 // -------------------------- Update --------------------------
@@ -269,17 +273,24 @@ func (req *KaopuRootAccountExtensionUpdateReq) EncryptSecretKey(cipher cryptogra
 
 // RootAccountUpdateReq 不允许对extension更新，允许更新字段：负责人/备份负责人/组织架构/运营产品/业务，单独更新状态
 type RootAccountUpdateReq[T RootAccountExtensionUpdateReq] struct {
-	Name        string   `json:"name" validate:"omitempty"`
-	Managers    []string `json:"managers" validate:"omitempty"`
-	BakManagers []string `json:"bak_managers" validate:"omitempty"`
-	DeptID      int64    `json:"dept_id" validate:"omitempty"`
-	Memo        *string  `json:"memo" validate:"omitempty"`
-	Extension   *T       `json:"extension" validate:"omitempty"`
+	Name        string              `json:"name" validate:"omitempty"`
+	Managers    []string            `json:"managers" validate:"omitempty"`
+	BakManagers []string            `json:"bak_managers" validate:"omitempty"`
+	DeptID      int64               `json:"dept_id" validate:"omitempty"`
+	Memo        *string             `json:"memo" validate:"omitempty"`
+	Currency    enumor.CurrencyCode `json:"currency" validate:"omitempty"`
+	Extension   *T                  `json:"extension" validate:"omitempty"`
 }
 
 // Validate ...
 func (u *RootAccountUpdateReq[T]) Validate() error {
-	return validator.Validate.Struct(u)
+	if err := validator.Validate.Struct(u); err != nil {
+		return err
+	}
+	if len(u.Currency) != 0 {
+		return u.Currency.Validate()
+	}
+	return nil
 }
 
 // -------------------------- Get --------------------------

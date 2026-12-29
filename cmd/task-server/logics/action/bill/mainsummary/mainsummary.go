@@ -133,8 +133,16 @@ func (act MainAccountSummaryAction) Run(kt run.ExecuteKit, params interface{}) (
 			return nil, err
 		}
 	}
+	// 获取一级账号币种，作为调账币种校验基准
+	rootAccount, err := actcli.GetDataService().Global.RootAccount.GetBasicInfo(kt.Kit(), opt.RootAccountID)
+	if err != nil {
+		return nil, fmt.Errorf("get root account for adjustment currency check failed, err %s", err.Error())
+	}
+	if len(rootAccount.Currency) == 0 {
+		return nil, fmt.Errorf("root account %s currency is empty, please fill it manually", opt.RootAccountID)
+	}
 	// 计算调账成本
-	adjCost, err := act.getAdjustmentSummary(kt.Kit(), opt, currency)
+	adjCost, err := act.getAdjustmentSummary(kt.Kit(), opt, rootAccount.Currency)
 	if err != nil {
 		return nil, err
 	}
@@ -378,7 +386,7 @@ func (act *MainAccountSummaryAction) getLastMonthSyncedCost(kt *kit.Kit, opt *Ma
 	return &lastMonthSummary.CurrentMonthCostSynced, &lastMonthSummary.CurrentMonthRMBCostSynced, nil
 }
 
-// getAdjustmentSummary ...
+// getAdjustmentSummary 汇总已确认调账成本，并校验调账项币种。
 func (act *MainAccountSummaryAction) getAdjustmentSummary(kt *kit.Kit, opt *MainAccountSummaryActionOption,
 	currency enumor.CurrencyCode) (*decimal.Decimal, error) {
 
@@ -421,7 +429,8 @@ func (act *MainAccountSummaryAction) getAdjustmentSummary(kt *kit.Kit, opt *Main
 			}
 			cost = cost.Add(adjCost)
 			if len(item.Currency) != 0 && !currency.Equal(item.Currency) {
-				return nil, fmt.Errorf("adjustment currency mismatch, want: %s ,got: %s", currency, item.Currency)
+				return nil, fmt.Errorf("adjustment currency mismatch with root account, want: %s, got: %s",
+					currency, item.Currency)
 			}
 		}
 	}
