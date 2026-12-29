@@ -1920,9 +1920,10 @@ export default (type: string, isSimpleShow = false, vendor?: string, options?: a
       field: 'currency',
       isDefaultShow: true,
       width: 90,
-      render: ({ cell }: any) => {
-        const value = CURRENCY_MAP[cell] ?? '人民币';
-        return <span class={['currency', cell?.toLowerCase()]}>{value}</span>;
+      render: ({ cell }: { cell: string }) => {
+        const value = CURRENCY_MAP[cell];
+        if (!value) return '--';
+        return <span class={['currency', cell.toLowerCase()]}>{value}</span>;
       },
     },
     {

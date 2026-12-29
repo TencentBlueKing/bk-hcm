@@ -1,5 +1,5 @@
 import { PropType, Ref, computed, defineComponent, inject, nextTick, provide, reactive, ref, watch } from 'vue';
-import { Form, Message } from 'bkui-vue';
+import { Form, Input, Message } from 'bkui-vue';
 import PrimaryAccountSelector from '../../components/search/primary-account-selector';
 import VendorRadioGroup from '@/components/vendor-radio-group';
 import CommonSideslider from '@/components/common-sideslider';
@@ -40,7 +40,6 @@ export default defineComponent({
     const formRef = ref();
     const tableRef = ref();
 
-    const missingCurrency = computed(() => !props.edit && !!formModel.root_account_id && !formModel.currency);
     const submitDisabled = computed(() => !props.edit && (!formModel.root_account_id || !formModel.currency));
 
     const handleAccountChange = (account?: IRootAccountDetail) => {
@@ -163,11 +162,16 @@ export default defineComponent({
                 />
               </Form.FormItem>
               <Form.FormItem label={t('币种')} required property='currency'>
-                {missingCurrency.value ? (
-                  <span>{t('该一级账号未配置币种，请先在一级账号管理中配置')}</span>
-                ) : (
-                  CURRENCY_MAP[formModel.currency] ?? '--'
-                )}
+                <Input
+                  disabled
+                  withValidate={false}
+                  modelValue={CURRENCY_MAP[formModel.currency] ?? ''}
+                  placeholder={
+                    formModel.root_account_id
+                      ? t('该一级账号未配置币种，请先在一级账号管理中配置')
+                      : t('请先选择一级账号')
+                  }
+                />
               </Form.FormItem>
               <Form.FormItem label={t('调账配置')} required>
                 <div>

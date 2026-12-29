@@ -2954,6 +2954,7 @@ const lang: ILANG = {
   密钥信息: ['key information'],
   云厂商: ['Cloud vendor'],
   币种: ['Currency'],
+  请先选择一级账号: ['Select a root account first'],
   '该一级账号未配置币种，请先在一级账号管理中配置': [
     'Set a currency for this account in root account management first.',
   ],
