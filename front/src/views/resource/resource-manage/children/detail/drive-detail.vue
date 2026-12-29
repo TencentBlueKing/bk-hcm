@@ -3,7 +3,7 @@ import { CloudType } from '@/typings/account';
 
 import DetailTab from '../../common/tab/detail-tab';
 import DetailInfo from '../../common/info/detail-info';
-import { formatDiskBoolean, formatDiskExpiry, formatDiskZone } from '../../common/disk-format';
+import { formatDiskBoolean, formatDiskExpiry } from '../../common/disk-format';
 // import { useAccountStore } from '@/store';
 
 import { computed, h, withDirectives, inject, watchEffect } from 'vue';
@@ -125,7 +125,7 @@ const settingFields = computed<FieldList>(() => [
   },
   {
     name: '可用区',
-    value: formatDiskZone(detail.value),
+    prop: 'zone',
   },
   {
     name: '硬盘分类',

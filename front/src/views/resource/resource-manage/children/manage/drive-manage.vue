@@ -155,8 +155,6 @@ const { selections, handleSelectionChange, resetSelections } = useSelection();
 const { datas, pagination, isLoading, handlePageChange, handlePageSizeChange, handleSort, triggerApi } = useQueryList(
   { filter: filter.value },
   'disks',
-  null,
-  'listDisks',
 );
 
 const { handleShowDelete, DeleteDialog } = useDelete(

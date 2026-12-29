@@ -1,6 +1,4 @@
 /* eslint-disable no-nested-ternary */
-import type { Disk } from '@/typings/resource-detail';
-
 // table 字段相关信息
 import i18n from '@/language/i18n';
 import { SecurityRuleEnum, HuaweiSecurityRuleEnum, AzureSecurityRuleEnum } from '@/typings';
@@ -20,7 +18,6 @@ import StatusUnknown from '@/assets/image/Status-unknown.png';
 import StatusSuccess from '@/assets/image/success-account.png';
 import StatusLoading from '@/assets/image/status_loading.png';
 import StatusFailure from '@/assets/image/failed-account.png';
-import { formatDiskZone } from '../common/disk-format';
 import { HOST_RUNNING_STATUS, HOST_SHUTDOWN_STATUS } from '../common/table/HostOperations';
 import './use-columns.scss';
 import { defaults } from 'lodash';
@@ -457,7 +454,9 @@ export default (type: string, isSimpleShow = false, vendor?: string, options?: a
       field: 'zone',
       sort: true,
       isDefaultShow: true,
-      render: ({ row }: { row?: Disk }) => formatDiskZone(row),
+      render({ cell }: { cell: string }) {
+        return h('span', [cell || '--']);
+      },
     },
     {
       label: '云硬盘状态',
