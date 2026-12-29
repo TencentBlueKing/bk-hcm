@@ -1,5 +1,5 @@
-import { PropType, Ref, defineComponent, inject, nextTick, provide, reactive, ref, watch } from 'vue';
-import { Form, Message, Select } from 'bkui-vue';
+import { PropType, Ref, computed, defineComponent, inject, nextTick, provide, reactive, ref, watch } from 'vue';
+import { Form, Message } from 'bkui-vue';
 import PrimaryAccountSelector from '../../components/search/primary-account-selector';
 import VendorRadioGroup from '@/components/vendor-radio-group';
 import CommonSideslider from '@/components/common-sideslider';
@@ -8,11 +8,9 @@ import { useI18n } from 'vue-i18n';
 import AdjustTable from './AdjustTable';
 import useFormModel from '@/hooks/useFormModel';
 import { VendorEnum } from '@/common/constant';
-import { BILLS_CURRENCY } from '@/constants/bill';
-import useBillStore, { UpdateAdjustmentItemParams } from '@/store/useBillStore';
+import { CURRENCY_MAP } from '@/constants/bill';
+import useBillStore, { type IRootAccountDetail, type UpdateAdjustmentItemParams } from '@/store/useBillStore';
 import AdjustAmount from './AdjustAmount';
-
-const { Option } = Select;
 
 export default defineComponent({
   props: {
@@ -35,14 +33,25 @@ export default defineComponent({
     const { formModel, resetForm } = useFormModel({
       vendor: VendorEnum.AZURE,
       root_account_id: '',
-      currency: 'USD',
+      currency: '',
     });
     const editData = ref<UpdateAdjustmentItemParams>({});
     const isLoading = ref(false);
     const formRef = ref();
     const tableRef = ref();
 
+    const missingCurrency = computed(() => !props.edit && !!formModel.root_account_id && !formModel.currency);
+    const submitDisabled = computed(() => !props.edit && (!formModel.root_account_id || !formModel.currency));
+
+    const handleAccountChange = (account?: IRootAccountDetail) => {
+      if (!props.edit) formModel.currency = account?.currency ?? '';
+    };
+
     const triggerShow = (v: boolean) => {
+      if (v && !props.edit) {
+        formModel.root_account_id = '';
+        formModel.currency = '';
+      }
       isShow.value = v;
       nextTick(() => {
         formRef.value?.clearValidate();
@@ -64,7 +73,7 @@ export default defineComponent({
       const [tableData] = await Promise.all([tableRef.value.getValue(), formRef.value.validate()]);
       try {
         isLoading.value = true;
-        const paylaod = {
+        const payload = {
           ...formModel,
           items: tableData.map((row: any) => {
             return {
@@ -83,7 +92,7 @@ export default defineComponent({
             ...tableData?.[0],
             ...formModel,
           });
-        else await billStore.create_adjustment_items(paylaod);
+        else await billStore.create_adjustment_items(payload);
         isShow.value = false;
         Message({
           message: props.edit ? t('编辑成功') : t('创建成功'),
@@ -124,6 +133,7 @@ export default defineComponent({
         width={1280}
         title='新增调账'
         onHandleSubmit={handleSubmit}
+        isSubmitDisabled={submitDisabled.value}
         isSubmitLoading={isLoading.value}>
         {{
           default: () => (
@@ -133,25 +143,30 @@ export default defineComponent({
                   disabled={props.edit}
                   v-model={formModel.vendor}
                   onUpdate:modelValue={() => {
-                    if (!props.edit) formModel.root_account_id = '';
+                    if (!props.edit) {
+                      formModel.root_account_id = '';
+                      formModel.currency = '';
+                    }
                   }}
                 />
               </Form.FormItem>
               <Form.FormItem label={t('一级账号')} required property='root_account_id'>
                 <PrimaryAccountSelector
+                  key={formModel.vendor}
                   disabled={props.edit}
                   v-model={formModel.root_account_id}
                   multiple={false}
                   vendor={formModel.vendor}
                   autoSelect={!props.edit}
+                  onAccountChange={handleAccountChange}
                 />
               </Form.FormItem>
-              <Form.FormItem label={'币种'} required property='currency'>
-                <Select v-model={formModel.currency}>
-                  {BILLS_CURRENCY.map(({ name, id }) => (
-                    <Option name={name} id={id} key={id} />
-                  ))}
-                </Select>
+              <Form.FormItem label={t('币种')} required property='currency'>
+                {missingCurrency.value ? (
+                  <span>{t('该一级账号未配置币种，请先在一级账号管理中配置')}</span>
+                ) : (
+                  CURRENCY_MAP[formModel.currency] ?? '--'
+                )}
               </Form.FormItem>
               <Form.FormItem label={t('调账配置')} required>
                 <div>
@@ -165,7 +180,7 @@ export default defineComponent({
                 </div>
               </Form.FormItem>
               <Form.FormItem label={t('结果预览')}>
-                <AdjustAmount adjustData={costSum} currency={formModel.currency as 'RMB' | 'USD'} />
+                <AdjustAmount adjustData={costSum} currency={formModel.currency} />
               </Form.FormItem>
             </Form>
           ),

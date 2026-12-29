@@ -1,5 +1,6 @@
 import { VendorEnum } from '@/common/constant';
 import { useSingleList } from '@/hooks/useSingleList';
+import type { IRootAccountDetail } from '@/store/useBillStore';
 import { QueryRuleOPEnum } from '@/typings';
 import { Select } from 'bkui-vue';
 import { PropType, computed, defineComponent, ref, watch } from 'vue';
@@ -15,12 +16,12 @@ export default defineComponent({
     autoSelect: Boolean,
     disabled: Boolean,
   },
-  emits: ['update:modelValue'],
+  emits: ['update:modelValue', 'accountChange'],
   setup(props, { emit }) {
     const selectedValue = ref(props.modelValue);
     const isMulVendor = computed(() => Array.isArray(props.vendor));
 
-    const { dataList, isDataLoad, handleScrollEnd, handleRefresh } = useSingleList({
+    const { dataList, isDataLoad, handleScrollEnd, handleRefresh } = useSingleList<IRootAccountDetail>({
       url: '/api/v1/account/root_accounts/list',
       rules: () => {
         if (!props.vendor.length) return [];
@@ -37,7 +38,19 @@ export default defineComponent({
       { deep: true },
     );
 
-    watch(selectedValue, (val) => emit('update:modelValue', val), { deep: true });
+    watch(
+      selectedValue,
+      (val) => {
+        emit('update:modelValue', val);
+        if (!props.multiple) {
+          emit(
+            'accountChange',
+            dataList.value.find((account) => account.id === val),
+          );
+        }
+      },
+      { deep: true },
+    );
 
     watch(
       () => props.vendor,

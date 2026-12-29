@@ -1,5 +1,6 @@
 import { PropType, computed, defineComponent } from 'vue';
 import './index.scss';
+import { CURRENCY_SYMBOL_MAP } from '@/constants/bill';
 import { formatBillCost } from '@/utils';
 
 export default defineComponent({
@@ -8,12 +9,10 @@ export default defineComponent({
       increaseSum: number;
       decreaseSum: number;
     }>,
-    currency: String as PropType<'RMB' | 'USD'>,
+    currency: String,
   },
   setup(props) {
-    const moneySign = computed(() => {
-      return props.currency === 'RMB' ? '￥' : '$';
-    });
+    const moneySign = computed(() => CURRENCY_SYMBOL_MAP[props.currency] ?? '');
     return () => (
       <div class={'amount-wrapper'}>
         <span class={'item'}>
