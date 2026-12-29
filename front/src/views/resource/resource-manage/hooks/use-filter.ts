@@ -1,5 +1,5 @@
 /* eslint-disable no-nested-ternary */
-import { onMounted, ref, watch } from 'vue';
+import { ref, watch } from 'vue';
 
 import type { FilterType } from '@/typings/resource';
 import { FILTER_DATA, SEARCH_VALUE_IDS, VendorEnum } from '@/common/constant';
@@ -79,20 +79,12 @@ const useFilter = (props: PropsType, config: IUseFilterConfig = {}) => {
   // 是否是镜像资源
   const isImage = () => props.whereAmI === ResourceManageSenario.image;
 
-  onMounted(() => {
-    saveQueryInSearch();
-  });
-
   watch(
     () => route.query,
     () => {
       searchData.value = cloneSearchData;
-      if (
-        Object.entries(route.query)
-          .map(([queryName]) => queryName)
-          .includes('cloud_id')
-      )
-        saveQueryInSearch();
+      // 首次查询前同步路由条件，避免挂载后重写搜索值触发重复请求。
+      if (SEARCH_VALUE_IDS.some((key) => key in route.query)) saveQueryInSearch();
 
       // 如果当前选定了某个云账号筛选条件就剔除云厂商
       if (vendorInResourcePage.value) {
@@ -238,10 +230,8 @@ const useFilter = (props: PropsType, config: IUseFilterConfig = {}) => {
       // 资源纳管列表（新 /resource/manage、旧 /resource/resource）的账号 / 云厂商变化后重算查询条件
       if (/\/resource\/(resource|manage)/.test(route.path)) searchValue.value = [];
     },
-    {
-      deep: true,
-      immediate: true,
-    },
+    // 账号和厂商可能同时变化，先清空旧搜索值，让上面的监听只计算一次筛选条件。
+    { deep: true, flush: 'sync' },
   );
 
   return {
