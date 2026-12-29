@@ -2,7 +2,7 @@
 import { h, reactive, ref, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAccountStore } from '@/store';
-import { useBusinessMapStore } from '@/store/useBusinessMap';
+import { useBusinessGlobalStore } from '@/store/business-global';
 import useTableSettings from '@/hooks/use-table-settings';
 import usePage from '@/hooks/use-page';
 import routerAction from '@/router/utils/action';
@@ -25,7 +25,15 @@ interface IState {
 
 const { t } = useI18n();
 const accountStore = useAccountStore();
-const { getNameFromBusinessMap } = useBusinessMapStore();
+const businessGlobalStore = useBusinessGlobalStore();
+
+const getBusinessName = (id: number) => {
+  if (id === -1) return t('全部业务');
+  return businessGlobalStore.businessFullList.find((item) => item.id === id)?.name || String(id);
+};
+
+const filterUsageBizIds = (checked: number[], row: IAccountItem) =>
+  !checked.length || checked.some((v) => row.usage_biz_ids?.includes(v));
 
 const searchData = [
   { name: t('名称'), id: 'name' },
@@ -72,16 +80,19 @@ const columns = reactive([
     name: t('所属业务'),
     type: 'array',
     render: ({ cell }: { cell: number[] }) =>
-      cell?.map((v: number) => (v === -1 ? '全部业务' : getNameFromBusinessMap(v)))?.join(',') ?? '--',
+      cell?.length ? cell.map((v: number) => getBusinessName(v)).join(',') : '--',
     width: 120,
-    filter: { list: [] },
+    filter: {
+      list: [] as Array<{ text: string; value: number; label: string }>,
+      filterFn: filterUsageBizIds,
+    },
   },
   {
     id: 'bk_biz_id',
     name: t('管理业务'),
     type: 'string',
     width: 120,
-    render: ({ cell }: { cell: number }) => (!cell ? '--' : getNameFromBusinessMap(cell)),
+    render: ({ cell }: { cell: number }) => (!cell || cell === -1 ? '--' : getBusinessName(cell)),
   },
   { id: 'managers', name: t('负责人'), type: 'user', width: 120 },
   { id: 'creator', name: t('创建人'), type: 'user', width: 120, defaultHidden: true },
@@ -106,7 +117,6 @@ const { settings } = useTableSettings(columns as ModelPropertyColumn[]);
 const { pagination, getDefaultPagination } = usePage();
 
 const state = reactive<IState>({ loading: false, dataList: [], isAccurate: false, filter: { op: 'and', rules: [] } });
-const dataList = ref([]);
 const getAccountList = async () => {
   state.loading = true;
   try {
@@ -115,33 +125,43 @@ const getAccountList = async () => {
       res.data?.details?.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()) ?? [];
     state.dataList = datalist;
 
-    // 给业务columns添加filter
-    updateBkBizIdsFilter(datalist);
+    // 给所属业务列更新表头筛选项
+    updateUsageBizIdsFilter(datalist);
   } catch (error) {
     console.error(error);
-    dataList.value = [];
+    state.dataList = [];
+    updateUsageBizIdsFilter([]);
     Object.assign(pagination, getDefaultPagination());
   } finally {
     state.loading = false;
   }
 };
 
-const updateBkBizIdsFilter = (datalist: IAccountItem[]) => {
-  if (!datalist.length) return;
-  const bkBizIdsColumn = columns.find((col) => col.id === 'bk_biz_ids');
-  if (bkBizIdsColumn) {
-    const uniqueBkBizIds = [...new Set(datalist.flatMap((item) => item.bk_biz_ids))];
-    Object.assign(bkBizIdsColumn, {
-      filter: {
-        list: uniqueBkBizIds.map((v) => {
-          const name = getNameFromBusinessMap(v);
-          // TODO：组件库2.0.1-beta.34只匹配了label、value，没有匹配text
-          return { text: name, value: v, label: name };
-        }),
-        filterFn: (checked: number[], row: IAccountItem) => checked.some((v) => row.bk_biz_ids?.includes(v)),
-      },
-    });
-  }
+const updateUsageBizIdsFilter = (datalist: IAccountItem[]) => {
+  const usageBizIdsColumn = columns.find((col) => col.id === 'usage_biz_ids');
+  if (!usageBizIdsColumn) return;
+
+  const uniqueBizIds = [
+    ...new Set(datalist.flatMap((item) => item.usage_biz_ids ?? []).filter((v) => v !== null && v !== undefined)),
+  ].sort((a, b) => {
+    // 「全部业务」(-1) 置顶，便于快速选择
+    if (a === -1) return -1;
+    if (b === -1) return 1;
+    return a - b;
+  });
+
+  usageBizIdsColumn.filter = {
+    list: uniqueBizIds.map((v) => {
+      const name = getBusinessName(v);
+      // bkui-vue HeadFilter 展示 text，下拉搜索同时匹配 label / text / value
+      return { text: name, value: v, label: name };
+    }),
+    filterFn: filterUsageBizIds,
+  };
+};
+
+const handleColumnFilter = () => {
+  pagination.current = 1;
 };
 
 // 名称与「编辑」都进账号详情（基本信息可编辑）
@@ -210,6 +230,7 @@ watchEffect(() => {
           :pagination="pagination"
           :settings="settings"
           v-bkloading="{ loading: state.loading }"
+          @column-filter="handleColumnFilter"
         >
           <bk-table-column
             v-for="column in columns"
