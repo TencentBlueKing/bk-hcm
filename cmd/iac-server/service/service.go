@@ -29,14 +29,19 @@ import (
 	"time"
 
 	logicaudit "hcm/cmd/iac-server/logics/audit"
+	"hcm/cmd/iac-server/logics/orchestrator"
 	"hcm/cmd/iac-server/service/capability"
 	"hcm/cmd/iac-server/service/state"
+	crontask "hcm/cmd/iac-server/task"
 	"hcm/pkg/cc"
 	"hcm/pkg/client"
 	"hcm/pkg/criteria/errf"
+	"hcm/pkg/cron"
+	croncore "hcm/pkg/cron/core"
 	"hcm/pkg/handler"
 	"hcm/pkg/iam/auth"
 	"hcm/pkg/logs"
+	"hcm/pkg/metrics"
 	"hcm/pkg/rest"
 	restcli "hcm/pkg/rest/client"
 	"hcm/pkg/runtime/shutdown"
@@ -50,10 +55,12 @@ var healthzCheck = serviced.Healthz
 
 // Service do all the iac server's work
 type Service struct {
-	clientSet  *client.ClientSet
-	serve      *http.Server
-	authorizer auth.Authorizer
-	audit      logicaudit.Interface
+	clientSet    *client.ClientSet
+	serve        *http.Server
+	authorizer   auth.Authorizer
+	audit        logicaudit.Interface
+	sd           serviced.State
+	orchestrator *orchestrator.Orchestrator
 }
 
 // NewService create a service instance.
@@ -84,13 +91,58 @@ func NewService(sd serviced.ServiceDiscover) (*Service, error) {
 		return nil, err
 	}
 
+	orch, err := orchestrator.New(apiClientSet)
+	if err != nil {
+		return nil, err
+	}
+
 	svr := &Service{
-		clientSet:  apiClientSet,
-		authorizer: authorizer,
-		audit:      logicaudit.NewAudit(apiClientSet.DataService()),
+		clientSet:    apiClientSet,
+		authorizer:   authorizer,
+		audit:        logicaudit.NewAudit(apiClientSet.DataService()),
+		sd:           sd,
+		orchestrator: orch,
+	}
+
+	if err = svr.initCronTask(); err != nil {
+		logs.Errorf("init cron task failed, err: %v", err)
+		return nil, err
 	}
 
 	return svr, nil
+}
+
+// initCronTask initializes the cron scheduler and registers iac-server periodic tasks.
+func (s *Service) initCronTask() error {
+	if err := cron.Init(context.Background(), metrics.Register()); err != nil {
+		logs.Errorf("init cron scheduler failed, err: %v", err)
+		return err
+	}
+
+	processTask, err := crontask.NewIacRunProcessTask(s.orchestrator, s.sd)
+	if err != nil {
+		logs.Errorf("init iac run process task failed, err: %v", err)
+		return err
+	}
+
+	if err = cron.Register([]croncore.Task{processTask}); err != nil {
+		logs.Errorf("register cron tasks failed, err: %v", err)
+		return err
+	}
+
+	go func() {
+		notifier := shutdown.AddNotifier()
+		<-notifier.Signal
+		defer notifier.Done()
+		logs.Infof("start shutdown cron scheduler gracefully...")
+		if err := cron.Stop(); err != nil {
+			logs.Errorf("shutdown cron scheduler failed, err: %v", err)
+			return
+		}
+		logs.Infof("shutdown cron scheduler success...")
+	}()
+
+	return nil
 }
 
 // ListenAndServeRest listen and serve the restful server
@@ -156,10 +208,11 @@ func (s *Service) apiSet() *restful.Container {
 	ws.Produces(restful.MIME_JSON)
 
 	c := &capability.Capability{
-		WebService: ws,
-		ApiClient:  s.clientSet,
-		Authorizer: s.authorizer,
-		Audit:      s.audit,
+		WebService:   ws,
+		ApiClient:    s.clientSet,
+		Authorizer:   s.authorizer,
+		Audit:        s.audit,
+		Orchestrator: s.orchestrator,
 	}
 
 	state.InitService(c)

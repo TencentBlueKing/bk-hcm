@@ -22,6 +22,7 @@ package capability
 
 import (
 	"hcm/cmd/iac-server/logics/audit"
+	"hcm/cmd/iac-server/logics/orchestrator"
 	"hcm/pkg/client"
 	"hcm/pkg/iam/auth"
 
@@ -30,8 +31,9 @@ import (
 
 // Capability defines the service's capability
 type Capability struct {
-	WebService *restful.WebService
-	ApiClient  *client.ClientSet
-	Authorizer auth.Authorizer
-	Audit      audit.Interface
+	WebService   *restful.WebService
+	ApiClient    *client.ClientSet
+	Authorizer   auth.Authorizer
+	Audit        audit.Interface
+	Orchestrator orchestrator.Interface
 }

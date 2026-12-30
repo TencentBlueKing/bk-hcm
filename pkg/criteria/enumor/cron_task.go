@@ -24,4 +24,5 @@ type CronTask string
 
 const (
 	CronTaskAsyncFlowAndTaskCleanup CronTask = "async_flow_and_task_cleanup"
+	CronTaskIacRunProcess           CronTask = "iac_run_process"
 )

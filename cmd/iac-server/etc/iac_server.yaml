@@ -65,3 +65,10 @@ log:
 # defines tenant related configuration
 tenant:
   enabled: false
+
+# defines iac orchestrator cron watch configuration
+orchestrator:
+  # watch interval in seconds for the background cron task that advances non-terminal iac_run records, must be > 0.
+  watchIntervalSec: 2
+  # max concurrent workers driving non-terminal iac_run records per watch tick, must be > 0.
+  maxConcurrency: 64

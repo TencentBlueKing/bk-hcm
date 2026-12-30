@@ -17,7 +17,7 @@
  * to the current version of the project delivered to anyone in the future.
  */
 
-// Package iac 注册 data-service IaC 仓库、Spec、节点与 State 的批量 CRUD 及列表查询路由。
+// Package iac 注册 data-service IaC 仓库、Spec、节点、State 与编排运行记录的批量 CRUD 及列表查询路由。
 package iac
 
 import (
@@ -41,5 +41,6 @@ func InitService(cap *capability.Capability) {
 	svc.initIacSpecRoutes(h)
 	svc.initIacSpecNodeRoutes(h)
 	svc.initIacStateRoutes(h)
+	svc.initIacRunRoutes(h)
 	h.Load(cap.WebService)
 }

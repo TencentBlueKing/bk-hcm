@@ -33,6 +33,15 @@ func ValToPtr[T any](val T) *T {
 	return &val
 }
 
+// ValToNilPtr returns nil when val is the zero value of T, otherwise returns a pointer to val.
+func ValToNilPtr[T comparable](val T) *T {
+	var zero T
+	if val == zero {
+		return nil
+	}
+	return &val
+}
+
 // PtrToVal convert pointer to one value.
 func PtrToVal[T any](ptr *T) T {
 	var value T
