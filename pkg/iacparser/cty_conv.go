@@ -432,35 +432,5 @@ func deepCopyMap(src map[string]any) map[string]any {
 	if src == nil {
 		return map[string]any{}
 	}
-	cloned := maps.Clone(src)
-	for k, v := range cloned {
-		cloned[k] = deepCopyAny(v)
-	}
-	return cloned
-}
-
-// deepCopyAny 递归拷贝嵌套的 map 或切片。
-func deepCopyAny(val any) any {
-	switch v := val.(type) {
-	case map[string]any:
-		return deepCopyMap(v)
-	case []any:
-		cp := make([]any, len(v))
-		for i, item := range v {
-			cp[i] = deepCopyAny(item)
-		}
-		return cp
-	case []map[string]any:
-		cp := make([]map[string]any, len(v))
-		for i, m := range v {
-			cp[i] = deepCopyMap(m)
-		}
-		return cp
-	case []string:
-		cp := make([]string, len(v))
-		copy(cp, v)
-		return cp
-	default:
-		return val
-	}
+	return maps.DeepCopyMap(src)
 }

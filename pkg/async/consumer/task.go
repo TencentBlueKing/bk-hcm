@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"time"
 
 	"hcm/pkg/async/action"
 	"hcm/pkg/async/action/run"
@@ -40,6 +41,8 @@ type Task struct {
 	model.Task `json:",inline"`
 	Kit        *kit.Kit `json:"-"`
 	ExecTime   float64
+	// HoldAfter 任务返回 HoldResult 挂起后重新入队的等待时间，仅保存在内存中，不落库。
+	HoldAfter time.Duration `json:"-"`
 
 	ExecuteKit run.ExecuteKit `json:"-"`
 	Patch      func(taskKit *kit.Kit, task *model.Task) error

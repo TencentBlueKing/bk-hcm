@@ -20,6 +20,8 @@
 // Package maps map操作工具类
 package maps
 
+import "slices"
+
 // MapMerge merge map, return new map.
 func MapMerge[T any](m1 map[string]T, m2 map[string]T) map[string]T {
 	result := make(map[string]T, len(m1))
@@ -140,5 +142,49 @@ func DeleteFunc[M ~map[K]V, K comparable, V any](m M, del func(K, V) bool) {
 		if del(k, v) {
 			delete(m, k)
 		}
+	}
+}
+
+// DeepCopyMap 递归深拷贝 map[string]any 中的嵌套 map 和切片，保留 nil 语义。
+func DeepCopyMap(src map[string]any) map[string]any {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		dst[k] = DeepCopyAny(v)
+	}
+	return dst
+}
+
+// DeepCopyAny 递归深拷贝嵌套的 map 和切片，避免共享底层引用。
+func DeepCopyAny(val any) any {
+	switch v := val.(type) {
+	case map[string]any:
+		return DeepCopyMap(v)
+	case map[string]string:
+		return Clone(v)
+	case []any:
+		if v == nil {
+			return nil
+		}
+		cp := make([]any, len(v))
+		for i, item := range v {
+			cp[i] = DeepCopyAny(item)
+		}
+		return cp
+	case []map[string]any:
+		if v == nil {
+			return nil
+		}
+		cp := make([]map[string]any, len(v))
+		for i, m := range v {
+			cp[i] = DeepCopyMap(m)
+		}
+		return cp
+	case []string:
+		return slices.Clone(v)
+	default:
+		return val
 	}
 }

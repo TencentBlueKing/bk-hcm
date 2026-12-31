@@ -21,6 +21,7 @@ package consumer
 
 import (
 	"fmt"
+	"time"
 
 	"hcm/pkg/api/core"
 	"hcm/pkg/async/backend/model"
@@ -55,6 +56,9 @@ const (
 
 	// listExpiredTasksLimit 每次WatchDog查询超时任务的数量
 	listExpiredTasksLimit = 100
+
+	// DefaultHoldDelay Action 返回 HoldResult 且 After <= 0 时的默认等待时间。
+	DefaultHoldDelay = 10 * time.Second
 )
 
 // Flow 消费所需的异步任务流。

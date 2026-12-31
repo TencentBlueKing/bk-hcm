@@ -218,11 +218,11 @@ func validatePendingExprAST(expr hclsyntax.Expression) error {
 // 如果是嵌套路径（如 "tags[0].value"、`labels_map["app.k8s.io/name"]["value"]`），
 // 按结构化路径逐层往下找（[0] 当切片下标，.attr 或 ["key"] 当 map key），把叶子位置的 nil 替换成算出来的值。
 func backfillConfigField(config map[string]any, fieldPath string, val any) (map[string]any, error) {
-	if fieldPath != "" && !strings.ContainsAny(fieldPath, ".[]\"") {
+	if fieldPath != "" && strings.TrimSpace(fieldPath) == fieldPath && !strings.ContainsAny(fieldPath, ".[]\"") {
 		config[fieldPath] = val
 		return config, nil
 	}
-	steps, err := parseFieldPath(fieldPath)
+	steps, err := ParseFieldPath(fieldPath)
 	if err != nil {
 		return nil, err
 	}
@@ -241,30 +241,43 @@ func backfillConfigField(config map[string]any, fieldPath string, val any) (map[
 	return config, nil
 }
 
-type fieldPathStepKind uint8
+// FieldPathStepKind 表示结构化字段路径单步的访问类型。
+type FieldPathStepKind uint8
 
 const (
-	fieldPathStepAttr fieldPathStepKind = iota
-	fieldPathStepIndex
-	fieldPathStepMapKey
+	// FieldPathStepAttr 点号属性名访问（如 tags 或 .value）
+	FieldPathStepAttr FieldPathStepKind = iota
+	// FieldPathStepIndex 切片非负整数下标访问（如 [0]）
+	FieldPathStepIndex
+	// FieldPathStepMapKey Map 字符串键访问（如 ["app.k8s.io/name"]）
+	FieldPathStepMapKey
 )
 
-type fieldPathStep struct {
-	kind   fieldPathStepKind
-	attr   string
-	index  int
-	mapKey string
+// FieldPathStep 表示结构化字段路径中的单步访问（属性名、切片下标或 Map 键）。
+type FieldPathStep struct {
+	Kind   FieldPathStepKind
+	Attr   string
+	Index  int
+	MapKey string
 }
 
-// parseFieldPath 把字段路径解析成结构化步骤序列：
+// Key 返回属性名或 Map 键对应的字符串键名（切片下标步骤返回空串）。
+func (s FieldPathStep) Key() string {
+	if s.Kind == FieldPathStepMapKey {
+		return s.MapKey
+	}
+	return s.Attr
+}
+
+// ParseFieldPath 把结构化字段路径解析成步骤序列，拒绝空路径、未加引号的首尾空白段及非法括号语法：
 //   - "tags[0].value"                          -> [Attr("tags"), Index(0), Attr("value")]
 //   - `labels_map["app.k8s.io/name"]["value"]` -> [Attr("labels_map"), MapKey("app.k8s.io/name"), MapKey("value")]
 //   - `inline_arr[0]["v"]`                     -> [Attr("inline_arr"), Index(0), MapKey("v")]
-func parseFieldPath(path string) ([]fieldPathStep, error) {
+func ParseFieldPath(path string) ([]FieldPathStep, error) {
 	if path == "" {
 		return nil, fmt.Errorf("field path is empty")
 	}
-	var steps []fieldPathStep
+	var steps []FieldPathStep
 	i := 0
 	for i < len(path) {
 		nameStart := i
@@ -274,10 +287,11 @@ func parseFieldPath(path string) ([]fieldPathStep, error) {
 			}
 			i++
 		}
-		if i == nameStart {
+		attr := path[nameStart:i]
+		if attr == "" || strings.TrimSpace(attr) != attr {
 			return nil, fmt.Errorf("invalid field path %q", path)
 		}
-		steps = append(steps, fieldPathStep{kind: fieldPathStepAttr, attr: path[nameStart:i]})
+		steps = append(steps, FieldPathStep{Kind: FieldPathStepAttr, Attr: attr})
 
 		for i < len(path) && path[i] == '[' {
 			step, nextIdx, ok := parseFieldBracketStep(path, i)
@@ -299,22 +313,22 @@ func parseFieldPath(path string) ([]fieldPathStep, error) {
 }
 
 // parseFieldBracketStep 解析 [0] 或 ["key"] 形式的方括号步骤，返回解析结果及 ']' 之后的下标。
-func parseFieldBracketStep(path string, openIdx int) (fieldPathStep, int, bool) {
+func parseFieldBracketStep(path string, openIdx int) (FieldPathStep, int, bool) {
 	if openIdx+1 >= len(path) {
-		return fieldPathStep{}, 0, false
+		return FieldPathStep{}, 0, false
 	}
 	if path[openIdx+1] == '"' {
 		key, nextIdx, ok := parseFieldQuotedMapKey(path, openIdx+2)
 		if !ok {
-			return fieldPathStep{}, 0, false
+			return FieldPathStep{}, 0, false
 		}
-		return fieldPathStep{kind: fieldPathStepMapKey, mapKey: key}, nextIdx, true
+		return FieldPathStep{Kind: FieldPathStepMapKey, MapKey: key}, nextIdx, true
 	}
 	idx, nextIdx, ok := parseFieldSliceIndex(path, openIdx+1)
 	if !ok {
-		return fieldPathStep{}, 0, false
+		return FieldPathStep{}, 0, false
 	}
-	return fieldPathStep{kind: fieldPathStepIndex, index: idx}, nextIdx, true
+	return FieldPathStep{Kind: FieldPathStepIndex, Index: idx}, nextIdx, true
 }
 
 // parseFieldQuotedMapKey 解析 ["..."] 中双引号内的 map key（支持 \" 与 \\ 转义），返回 key 与 ']' 之后的下标。
@@ -363,14 +377,11 @@ func parseFieldSliceIndex(path string, startIdx int) (int, int, bool) {
 }
 
 // stepBackfillContainer 按结构化路径往下走一层容器（[0] 按切片下标取，.attr 和 ["key"] 按 map key 取）。
-func stepBackfillContainer(cur any, step fieldPathStep, fieldPath string) (any, error) {
-	if step.kind == fieldPathStepIndex {
-		return stepBackfillSlice(cur, step.index, fieldPath)
+func stepBackfillContainer(cur any, step FieldPathStep, fieldPath string) (any, error) {
+	if step.Kind == FieldPathStepIndex {
+		return stepBackfillSlice(cur, step.Index, fieldPath)
 	}
-	key := step.attr
-	if step.kind == fieldPathStepMapKey {
-		key = step.mapKey
-	}
+	key := step.Key()
 	m, ok := cur.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("field path %q expected map at %q, got %T", fieldPath, key, cur)
@@ -401,22 +412,19 @@ func stepBackfillSlice(cur any, idx int, fieldPath string) (any, error) {
 }
 
 // setBackfillLeaf 把算出来的值写进路径的最后一段（支持写切片元素或 map 键值），并返回更新后的容器。
-func setBackfillLeaf(cur any, step fieldPathStep, val any, fieldPath string) (any, error) {
-	if step.kind == fieldPathStepIndex {
+func setBackfillLeaf(cur any, step FieldPathStep, val any, fieldPath string) (any, error) {
+	if step.Kind == FieldPathStepIndex {
 		s, ok := cur.([]any)
 		if !ok {
-			return nil, fmt.Errorf("field path %q expected []any for leaf index %d, got %T", fieldPath, step.index, cur)
+			return nil, fmt.Errorf("field path %q expected []any for leaf index %d, got %T", fieldPath, step.Index, cur)
 		}
-		if step.index < 0 || step.index >= len(s) {
-			return nil, fmt.Errorf("field path %q leaf index %d out of bounds (len %d)", fieldPath, step.index, len(s))
+		if step.Index < 0 || step.Index >= len(s) {
+			return nil, fmt.Errorf("field path %q leaf index %d out of bounds (len %d)", fieldPath, step.Index, len(s))
 		}
-		s[step.index] = val
+		s[step.Index] = val
 		return s, nil
 	}
-	key := step.attr
-	if step.kind == fieldPathStepMapKey {
-		key = step.mapKey
-	}
+	key := step.Key()
 	m, ok := cur.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("field path %q expected map[string]any for leaf key %q, got %T", fieldPath, key, cur)

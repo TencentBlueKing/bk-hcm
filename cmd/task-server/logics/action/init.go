@@ -30,6 +30,7 @@ import (
 	actioncvm "hcm/cmd/task-server/logics/action/cvm"
 	actioneip "hcm/cmd/task-server/logics/action/eip"
 	actionfirewall "hcm/cmd/task-server/logics/action/firewall"
+	actioniac "hcm/cmd/task-server/logics/action/iac"
 	actionlb "hcm/cmd/task-server/logics/action/load-balancer"
 	actionsg "hcm/cmd/task-server/logics/action/security-group"
 	actionsubnet "hcm/cmd/task-server/logics/action/subnet"
@@ -94,4 +95,7 @@ func register() {
 
 	action.RegisterAction(actionlb.SyncTCloudLoadBalancerAction{})
 	action.RegisterAction(actionlb.SyncTCloudLoadBalancerListenerAction{})
+
+	action.RegisterAction(actioniac.ActionIaCPlanNode{})
+	action.RegisterAction(actioniac.NewActionIaCApplyNode())
 }

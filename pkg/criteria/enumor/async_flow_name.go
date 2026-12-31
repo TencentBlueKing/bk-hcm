@@ -59,6 +59,8 @@ var defaultFlowNameMap = map[FlowName]struct{}{
 	FlowBillMainAccountSummary: {},
 	FlowBillRootAccountSummary: {},
 	FlowBillMonthTask:          {},
+	FlowIaCPlan:                {},
+	FlowIaCApply:               {},
 }
 
 // ValidateDefault validate default FlowName.
@@ -175,4 +177,12 @@ const (
 	FlowBillMainAccountSummary FlowName = "bill_main_account_summary"
 	FlowBillRootAccountSummary FlowName = "bill_root_account_summary"
 	FlowBillMonthTask          FlowName = "bill_month_task"
+)
+
+// IaC 相关 Flow
+const (
+	// FlowIaCPlan IaC Plan 任务流
+	FlowIaCPlan FlowName = "iac_plan"
+	// FlowIaCApply IaC Apply 任务流
+	FlowIaCApply FlowName = "iac_apply"
 )

@@ -592,3 +592,70 @@ func TestStateManager_RemoveDestroyedStateMissingRow(t *testing.T) {
 		t.Fatalf("expected idempotent nil on missing row, got %v", err)
 	}
 }
+
+func TestStateManager_ImportUpsertStripsSubmoduleSegment(t *testing.T) {
+	kt, _, mgr := newStateManagerForTest(t)
+
+	mustUpsertApplied(t, mgr, kt, &UpsertAppliedReq{
+		RepositoryID: "repo-1",
+		BlockID:      "module.network.import.tencentcloud_vpc.existing",
+		Object: &StateObject{
+			Plugin:           "tcloud",
+			PluginInstanceID: "inst-1",
+			Type:             "tencentcloud_vpc",
+			State:            map[string]any{"id": "vpc-sub-1"},
+		},
+		FlowID: "flow-import-sub",
+	})
+
+	states := mustRepositoryStates(t, mgr, kt, "repo-1", nil)
+	if len(states) != 1 {
+		t.Fatalf("expected 1 state after submodule import, got %+v", states)
+	}
+	if states[0].BlockID != "module.network.tencentcloud_vpc.existing" || states[0].Kind != enumor.IacStateKindResource {
+		t.Fatalf("expected stripped submodule block_id and resource kind, got %+v", states[0])
+	}
+
+	// 模块名为 import 的普通资源不受影响，按原 block_id 落库。
+	mustUpsertApplied(t, mgr, kt, &UpsertAppliedReq{
+		RepositoryID: "repo-1",
+		BlockID:      "module.import.tencentcloud_vpc.main",
+		Kind:         enumor.IacStateKindResource,
+		Object: &StateObject{
+			Plugin:           "tcloud",
+			PluginInstanceID: "inst-1",
+			Type:             "tencentcloud_vpc",
+			State:            map[string]any{"id": "vpc-mod-import"},
+		},
+		FlowID: "flow-mod-import",
+	})
+	deps, err := mgr.GetDependencyStates(kt, "repo-1", []string{
+		"module.network.tencentcloud_vpc.existing",
+		"module.import.tencentcloud_vpc.main",
+	})
+	if err != nil {
+		t.Fatalf("GetDependencyStates failed: %v", err)
+	}
+	if deps["module.network.tencentcloud_vpc.existing"]["id"] != "vpc-sub-1" ||
+		deps["module.import.tencentcloud_vpc.main"]["id"] != "vpc-mod-import" {
+		t.Fatalf("unexpected dependency states: %+v", deps)
+	}
+
+	for _, badID := range []string{"import.", "module.network.import."} {
+		err = mgr.UpsertAppliedState(kt, &UpsertAppliedReq{
+			RepositoryID: "repo-1",
+			BlockID:      badID,
+			Kind:         enumor.IacStateKindResource,
+			Object: &StateObject{
+				Plugin:           "tcloud",
+				PluginInstanceID: "inst-1",
+				Type:             "tencentcloud_vpc",
+				State:            map[string]any{"id": "vpc-bad"},
+			},
+			FlowID: "flow-bad",
+		})
+		if err == nil {
+			t.Fatalf("expected validation error for invalid import block_id %q", badID)
+		}
+	}
+}

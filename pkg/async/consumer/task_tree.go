@@ -170,8 +170,9 @@ func (t *TaskNode) GetNextExecutableTaskNodes(completedOrRetryTask *Task) (execu
 	walkTreeNodes(t, func(node *TaskNode) (carryOn bool) {
 		if node.TaskID == completedOrRetryTask.ID {
 			node.State = completedOrRetryTask.State
-			// running 和 rollback 都要放回去执行
-			if node.State == enumor.TaskRunning || node.State == enumor.TaskRollback {
+			// running、rollback 和挂起后重新入队的 pending 都要放回去执行
+			if node.State == enumor.TaskRunning || node.State == enumor.TaskRollback ||
+				node.State == enumor.TaskPending {
 				executable = append(executable, node.TaskID)
 				return false
 			}
